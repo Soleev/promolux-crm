@@ -1,7 +1,7 @@
 <x-filament-panels::page>
     <x-filament::section heading="Laravel Pulse" description="Мониторинг производительности и использования Promolux CRM.">
         @if ($pulseReady)
-            <p class="text-sm text-gray-600 dark:text-gray-300">Панель использует твою текущую авторизацию владельца. Отдельный вход не нужен.</p>
+            <p class="text-sm text-gray-600 dark:text-gray-300">Панель использует твою текущую авторизацию маркетолога. Отдельный вход не нужен.</p>
             <div class="mt-4">
                 <x-filament::button tag="a" :href="route('pulse')" target="_blank" color="primary">
                     Открыть Laravel Pulse
@@ -22,7 +22,7 @@
             <div><dt class="text-sm text-gray-500 dark:text-gray-400">PHP</dt><dd class="font-semibold">{{ $phpVersion }}</dd></div>
         </dl>
         <p class="mt-4 text-sm text-gray-500 dark:text-gray-400">
-            Доступ к диагностике имеет только активный владелец CRM. Пароли, ключи и параметры подключения
+            Доступ к диагностике имеет только активный маркетолог CRM. Пароли, ключи и параметры подключения
             здесь не отображаются.
         </p>
     </x-filament::section>

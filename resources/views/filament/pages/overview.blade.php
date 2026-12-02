@@ -24,7 +24,12 @@
         @endforeach
     </div>
     @if(auth()->user()->role === 'owner' && $this->report['unresolved'])
-    <x-filament::section><p class="text-amber-600">Оплат без согласованного распределения: {{ $this->report['unresolved'] }}. Начисления по ним не созданы; требуется уточнение условий.</p></x-filament::section>
+    <x-filament::section>
+        <x-filament::link :href="\App\Filament\Resources\Payments\PaymentResource::getUrl('index', ['tab' => 'clarification'])" color="warning">
+            Оплат без согласованного распределения: {{ $this->report['unresolved'] }}
+        </x-filament::link>
+        <p class="text-sm text-gray-500 dark:text-gray-400">Начисления по ним не созданы. Открыть все оплаты, требующие уточнения условий.</p>
+    </x-filament::section>
     @endif
     @if(!$this->report['orders'])
     <x-filament::section heading="Начните с первого клиента">

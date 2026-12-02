@@ -56,7 +56,7 @@ class UserResource extends CrmResource
                         return 'Без внутренней комиссии';
                     }
 
-                    return 'Доля владельца · '.$terms['owner_name'].' — '.FinancialAgreementDisplay::percent($terms['owner_funding_bps'])
+                    return 'Доля маркетолога · '.$terms['owner_name'].' — '.FinancialAgreementDisplay::percent($terms['owner_funding_bps'])
                         .'; доля РОП · '.$terms['rop_name'].' — '.FinancialAgreementDisplay::percent($terms['rop_funding_bps']);
                 }),
             TextColumn::make('agreement_effective')->label('Действует с')

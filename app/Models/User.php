@@ -20,7 +20,7 @@ class User extends Authenticatable implements FilamentUser
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
 
-    public const ROLE_LABELS = ['owner' => 'Владелец', 'rop' => 'РОП', 'manager' => 'Менеджер', 'cashier' => 'Кассир', 'designer' => 'Дизайнер', 'sfp_screen' => 'Экран SFP'];
+    public const ROLE_LABELS = ['owner' => 'Маркетолог', 'rop' => 'РОП', 'manager' => 'Менеджер', 'cashier' => 'Кассир', 'designer' => 'Дизайнер', 'sfp_screen' => 'Экран SFP'];
 
     public function save(array $options = [])
     {

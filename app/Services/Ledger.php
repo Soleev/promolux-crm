@@ -86,8 +86,8 @@ class Ledger
                 return $existing;
             }
             if ($order->status === 'cancelled') {
-    $this->fail('Нельзя принимать оплату по отменённому заказу.');
-}
+                $this->fail('Нельзя принимать оплату по отменённому заказу.');
+            }
             if ($order->currency !== $data['currency']) {
                 $this->fail('Валюта оплаты должна совпадать с валютой заказа.');
             }
@@ -111,6 +111,16 @@ class Ledger
     }
 
     private function accrue(Payment $payment, OrderFinancialTerms $terms): void
+    {
+        foreach ($this->accrualRows($payment, $terms) as $row) {
+            $payment->accruals()->create($row);
+        }
+    }
+
+    /**
+     * @return list<array{kind: string, beneficiary_id: int, payer: string, rate_bps: int, amount_minor: int, currency: string}>
+     */
+    public function accrualRows(Payment $payment, OrderFinancialTerms $terms): array
     {
         $amount = $payment->amount_minor;
         $ownerRate = $terms->owner_funding_bps;
@@ -136,16 +146,15 @@ class Ledger
         if ($ropRate > 0) {
             $rows[] = ['manager_rop', $terms->seller_id, 'rop:'.$terms->rop_id, $ropRate, $ropContribution];
         }
-        foreach ($rows as [$kind, $beneficiary, $payer, $rate, $sum]) {
-            $payment->accruals()->create([
-                'kind' => $kind,
-                'beneficiary_id' => $beneficiary,
-                'payer' => $payer,
-                'rate_bps' => $rate,
-                'amount_minor' => $sum,
-                'currency' => $payment->currency,
-            ]);
-        }
+
+        return array_map(fn (array $row): array => [
+            'kind' => $row[0],
+            'beneficiary_id' => $row[1],
+            'payer' => $row[2],
+            'rate_bps' => $row[3],
+            'amount_minor' => $row[4],
+            'currency' => $payment->currency,
+        ], $rows);
     }
 
     public function payout(array $input): Payout

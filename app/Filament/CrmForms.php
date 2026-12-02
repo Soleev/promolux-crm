@@ -11,6 +11,7 @@ use App\Models\Payment;
 use App\Models\Payout;
 use App\Models\Task;
 use App\Models\User;
+use App\Services\CatalogLines;
 use App\Services\ClientDirectory;
 use App\Services\CrmAccess;
 use App\Services\DealStages;
@@ -25,6 +26,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\View;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
@@ -52,10 +54,10 @@ class CrmForms
     public static function saleClient(): Select
     {
         return Select::make('client_id')->label('Клиент')->required()->searchable()
-            ->options(fn (?Model $record) => ClientDirectory::forSale($record)->orderBy('name')->limit(50)->pluck('name','id'))
+            ->options(fn (?Model $record) => ClientDirectory::forSale($record)->orderBy('name')->limit(50)->pluck('name', 'id'))
             ->getSearchResultsUsing(fn (string $search, ?Model $record) => ClientDirectory::forSale($record)
-                ->where(fn ($q) => $q->whereLike('name','%'.$search.'%')->orWhereLike('phone','%'.$search.'%')->orWhereLike('email','%'.$search.'%'))
-                ->orderBy('name')->limit(50)->pluck('name','id')->all())
+                ->where(fn ($q) => $q->whereLike('name', '%'.$search.'%')->orWhereLike('phone', '%'.$search.'%')->orWhereLike('email', '%'.$search.'%'))
+                ->orderBy('name')->limit(50)->pluck('name', 'id')->all())
             ->getOptionLabelUsing(fn ($value, ?Model $record) => ClientDirectory::forSale($record)->whereKey($value)->value('name'));
     }
 
@@ -77,8 +79,8 @@ class CrmForms
             Client::class => [
                 TextInput::make('name')->label('Компания / клиент')->live(onBlur: true)->required()->maxLength(255), self::manager(),
                 TextInput::make('phone')->label('Телефон')->live(onBlur: true)->maxLength(100), TextInput::make('email')->label('Email')->live(onBlur: true)->email(),
-                \Filament\Schemas\Components\View::make('filament.client-matches')->visible(fn (?Model $record) => ! $record)
-                    ->columnSpanFull()->viewData(fn (Get $get) => ['matches'=>ClientDirectory::matches($get('name'),$get('phone'),$get('email'))]),
+                View::make('filament.client-matches')->visible(fn (?Model $record) => ! $record)
+                    ->columnSpanFull()->viewData(fn (Get $get) => ['matches' => ClientDirectory::matches($get('name'), $get('phone'), $get('email'))]),
                 TextInput::make('source')->label('Источник обращения')->maxLength(255),
                 Repeater::make('contacts')->label('Контактные лица')->schema([TextInput::make('name')->label('Имя')->required(), TextInput::make('phone')->label('Телефон'), TextInput::make('email')->label('Email')->email()])->columns(3)->defaultItems(0)->columnSpanFull(), $notes(),
             ],
@@ -167,7 +169,7 @@ class CrmForms
 
     public static function kindLabels(): array
     {
-        return ['owner_gross' => 'Владельцу от SFP', 'rop_gross' => 'РОП от SFP', 'manager_owner' => 'Сотруднику из доли владельца', 'manager_rop' => 'Сотруднику из доли РОП'];
+        return ['owner_gross' => 'Маркетологу от SFP', 'rop_gross' => 'РОП от SFP', 'manager_owner' => 'Сотруднику из доли маркетолога', 'manager_rop' => 'Сотруднику из доли РОП'];
     }
 
     public static function rateLabel(?int $basisPoints): string
@@ -201,10 +203,10 @@ class CrmForms
             }
         }
         if ($record instanceof Order) {
-            $data['items'] = $record->items->map(fn ($item) => \App\Services\CatalogLines::edit($item->toArray()))->all();
+            $data['items'] = $record->items->map(fn ($item) => CatalogLines::edit($item->toArray()))->all();
         }
         if ($record instanceof Deal) {
-            $data['items'] = array_map(\App\Services\CatalogLines::edit(...), $record->items ?? []);
+            $data['items'] = array_map(CatalogLines::edit(...), $record->items ?? []);
         }
 
         return $data;

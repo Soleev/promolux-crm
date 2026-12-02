@@ -22,6 +22,7 @@ use App\Models\CommissionSettlement;
 use App\Models\Deal;
 use App\Models\Expense;
 use App\Models\Order;
+use App\Models\OrderFinancialTerms;
 use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Payout;
@@ -39,6 +40,7 @@ use Illuminate\Support\Facades\Gate;
 class ActivityHistory
 {
     public const TYPES = [
+        OrderFinancialTerms::class => 'Финансовые условия заказа',
         Client::class => 'Клиент', Deal::class => 'Сделка', Order::class => 'Заказ', Task::class => 'Задача',
         Payment::class => 'Оплата', CashReceipt::class => 'Приём наличных', Expense::class => 'Расход',
         Payout::class => 'Выплата', Accrual::class => 'Начисление', Allocation::class => 'Распределение выплаты',
@@ -52,6 +54,7 @@ class ActivityHistory
         'created' => 'Создание', 'updated' => 'Изменение', 'communication' => 'Общение',
         'converted' => 'Преобразование', 'items_replaced' => 'Состав заказа', 'account_saved' => 'Учётная запись',
         'order_cancelled' => 'Отмена заказа', 'order_restored' => 'Восстановление заказа',
+        'historical_accruals_confirmed' => 'Подтверждение исторических начислений',
     ];
 
     private const RESOURCES = [
@@ -99,7 +102,7 @@ class ActivityHistory
         $columns = match ($type) {
             User::class, Client::class => ['id', 'name'],
             OrderItem::class => ['id', 'name', 'order_id'],
-            CashReceipt::class => ['id', 'order_id'],
+            CashReceipt::class, OrderFinancialTerms::class => ['id', 'order_id'],
             Allocation::class => ['id', 'payout_id'],
             Refund::class => ['id', 'currency'],
             RefundAllocation::class, RefundCommissionReversal::class, RefundExecutionIssue::class => ['id', 'refund_id'],
@@ -113,6 +116,13 @@ class ActivityHistory
     private static function snapshots(Activity $event): array
     {
         $data = is_array($event->changes) ? $event->changes : [];
+        if ($event->event === 'historical_accruals_confirmed') {
+            return [
+                is_array($data['before'] ?? null) ? $data['before'] : [],
+                (is_array($data['after'] ?? null) ? $data['after'] : [])
+                    + array_intersect_key($data, array_flip(['original_paid_at', 'confirmed_at', 'reason'])),
+            ];
+        }
         if ($event->event === 'items_replaced') {
             $parts = [];
             foreach (['before', 'after'] as $side) {
@@ -137,7 +147,7 @@ class ActivityHistory
         foreach ($events as $event) {
             $subject = $subjects[$event->subject_type][$event->subject_id] ?? null;
             $snapshots[$event->id] = $subject ? self::snapshots($event) : [[], []];
-            if ($subject instanceof CashReceipt || $subject instanceof OrderItem) {
+            if ($subject instanceof CashReceipt || $subject instanceof OrderItem || $subject instanceof OrderFinancialTerms) {
                 $ids['order_id'][] = $subject->order_id;
             } elseif ($subject instanceof Allocation) {
                 $ids['payout_id'][] = $subject->payout_id;
@@ -179,7 +189,7 @@ class ActivityHistory
                 }
             }
             $target = $subject;
-            if ($subject instanceof CashReceipt || $subject instanceof OrderItem) {
+            if ($subject instanceof CashReceipt || $subject instanceof OrderItem || $subject instanceof OrderFinancialTerms) {
                 $target = $references['order_id'][$subject->order_id] ?? null;
             } elseif ($subject instanceof Allocation) {
                 $target = $references['payout_id'][$subject->payout_id] ?? null;
@@ -193,7 +203,7 @@ class ActivityHistory
             }
             $rows[] = [
                 'id' => $event->id,
-                'title' => $subject ? self::title($event, $before, $after) : 'Событие истории',
+                'title' => $subject instanceof OrderFinancialTerms ? 'Подтверждены финансовые условия заказа' : ($subject ? self::title($event, $before, $after) : 'Событие истории'),
                 'category' => self::EVENTS[$event->event] ?? 'Событие',
                 'subject' => $caption,
                 'actor' => $event->actor?->name ?? ($event->actor_id ? 'Сотрудник недоступен' : 'Автор не указан'),
@@ -223,13 +233,18 @@ class ActivityHistory
         $money = ['amount_minor' => 'Сумма', 'paid_at' => 'Дата операции'];
 
         return match ($type) {
+            OrderFinancialTerms::class => ['order_id' => 'Заказ', 'confirmed_at' => 'Дата подтверждения', 'confirmation_reason' => 'Основание'],
             Client::class => ['name' => 'Название клиента', 'phone' => 'Телефон', 'email' => 'Электронная почта', 'contacts' => 'Контактные лица', 'notes' => 'Примечание', 'message' => 'Заметка', 'source' => 'Источник'] + $manager,
             Deal::class => ['title' => 'Название сделки', 'status' => 'Этап сделки', 'lost_reason' => 'Причина отказа', 'description' => 'Описание', 'items' => 'Позиции'] + $manager + $customer + ['order_id' => 'Заказ'],
             Order::class => $production + $manager + $customer + ['description' => 'Описание', 'deal_id' => 'Сделка', 'reason' => 'Причина отмены'],
             Task::class => ['created_by' => 'Постановщик', 'manager_id' => 'Исполнитель', 'title' => 'Название задачи', 'status' => 'Статус задачи', 'due_at' => 'Срок выполнения', 'notes' => 'Примечание'] + $manager + $customer + $related,
             OrderItem::class => ['name' => 'Продукция', 'quantity' => 'Количество', 'price_minor' => 'Цена', 'order_id' => 'Заказ'],
             CashReceipt::class => ['amount_minor' => 'Сумма', 'status' => 'Состояние наличных', 'collected_at' => 'Получено от клиента', 'handed_at' => 'Принято кассиром', 'reason' => 'Причина', 'order_id' => 'Заказ'],
-            Payment::class => $money + ['notes' => 'Примечание', 'method' => 'Способ оплаты', 'order_id' => 'Заказ'],
+            Payment::class => $money + [
+                'notes' => 'Примечание', 'method' => 'Способ оплаты', 'order_id' => 'Заказ',
+                'original_paid_at' => 'Исходная дата оплаты', 'confirmed_at' => 'Дата подтверждения начислений',
+                'reason' => 'Основание подтверждения начислений',
+            ],
             Expense::class => $money + ['category' => 'Категория', 'order_id' => 'Заказ'],
             Payout::class => $money + ['notes' => 'Примечание'],
             Accrual::class => $money, Allocation::class => $money + ['payout_id' => 'Выплата'],
@@ -282,6 +297,7 @@ class ActivityHistory
             return match ($event->event) {
                 'communication' => 'Добавлена заметка о звонке или встрече', 'converted' => 'Из сделки создан заказ',
                 'account_saved' => 'Сохранена учётная запись', 'order_cancelled' => 'Заказ отменён',
+                'historical_accruals_confirmed' => 'Подтверждены исторические начисления',
                 'order_restored' => 'Заказ восстановлен', default => 'Событие истории',
             };
         }
@@ -405,7 +421,7 @@ class ActivityHistory
                 return 'Дата не распознана';
             }
             try {
-                return CarbonImmutable::parse($value, 'Asia/Tashkent')->timezone('Asia/Tashkent')->format($type === Task::class ? 'd.m.Y H:i' : 'd.m.Y');
+                return CarbonImmutable::parse($value, 'Asia/Tashkent')->timezone('Asia/Tashkent')->format($type === Task::class || $key === 'confirmed_at' ? 'd.m.Y H:i' : 'd.m.Y');
             } catch (\Exception) {
                 return 'Дата не распознана';
             }

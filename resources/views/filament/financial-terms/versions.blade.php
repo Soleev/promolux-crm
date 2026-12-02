@@ -5,7 +5,7 @@
         <p>{{ $owner ? 'Доля сотрудника' : 'Моя доля' }} {{ $row['seller'] }}</p>
         @if($row['scheduled'])<p>Запланированная версия</p>@endif
         @if($owner)
-            <p>Владелец · {{ $row['owner'] }}</p>
+            <p>Маркетолог · {{ $row['owner'] }}</p>
             <p>РОП · {{ $row['rop'] }}</p>
         @endif
     </x-filament::section>

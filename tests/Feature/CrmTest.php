@@ -122,10 +122,10 @@ it('restricts manager lists, documents, exports, actions and dashboard values to
     $this->get('/crm-documents/order/'.$order->id)->assertNotFound();
     $this->get('/crm/expenses')->assertForbidden();
     $this->get('/crm/users')->assertForbidden();
-    $this->get('/crm/overview')->assertOk()->assertDontSee('Начислено владельцу от SFP');
+    $this->get('/crm/overview')->assertOk()->assertDontSee('Начислено маркетологу от SFP');
     $this->get('/crm-register.csv?manager='.$manager->id)->assertForbidden();
     expect(fn () => app(CrmWriter::class)->save(Order::class, [], $order))->toThrow(AuthorizationException::class);
-    $this->actingAs($rop)->get('/crm/overview')->assertOk()->assertDontSee('Доля владельца после менеджера');
+    $this->actingAs($rop)->get('/crm/overview')->assertOk()->assertDontSee('Доля маркетолога после менеджера');
     $this->actingAs($manager);
     expect(fn () => app(Report::class)->register($manager, null, null))->toThrow(HttpException::class);
 });
@@ -156,13 +156,13 @@ it('lets both the owner and the sales lead assign a client to the sales lead', f
 it('lets the owner personally handle a client and deal through conversion and receipt', function () {
     [$owner, , , , $input] = crmScenario();
     Livewire::test(ManageClients::class)->callAction('create', data: [
-        'name' => 'Личный клиент владельца', 'manager_id' => $owner->id, 'contacts' => [],
+        'name' => 'Личный клиент маркетолога', 'manager_id' => $owner->id, 'contacts' => [],
     ])->assertHasNoFormErrors();
-    $client = Client::where('name', 'Личный клиент владельца')->sole();
+    $client = Client::where('name', 'Личный клиент маркетолога')->sole();
     expect($client->manager_id)->toBe($owner->id);
 
     $writer = app(CrmWriter::class);
-    $deal = $writer->save(Deal::class, ['title' => 'Лично ведёт владелец', 'client_id' => $client->id, 'manager_id' => $owner->id, 'currency' => 'UZS', 'status' => 'won', 'items' => [['name' => 'Печать', 'quantity' => 1, 'price' => '100']]]);
+    $deal = $writer->save(Deal::class, ['title' => 'Лично ведёт маркетолог', 'client_id' => $client->id, 'manager_id' => $owner->id, 'currency' => 'UZS', 'status' => 'won', 'items' => [['name' => 'Печать', 'quantity' => 1, 'price' => '100']]]);
     $order = $writer->convert($deal);
     expect($order->manager_id)->toBe($owner->id);
     $payment = app(Ledger::class)->payment(array_replace($input, ['order_id' => $order->id, 'amount' => '100', 'rop_id' => null]));

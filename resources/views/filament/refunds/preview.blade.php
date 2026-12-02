@@ -7,9 +7,9 @@
         @include('filament.refunds.summary', ['order' => $refund->order, 'retainedAfterMinor' => $summary['retained_minor']])
         @php
             $kinds = [
-                'owner_gross' => 'Доля владельца от SFP',
+                'owner_gross' => 'Доля маркетолога от SFP',
                 'rop_gross' => 'Доля РОП от SFP',
-                'manager_owner' => 'Комиссия сотрудника из доли владельца',
+                'manager_owner' => 'Комиссия сотрудника из доли маркетолога',
                 'manager_rop' => 'Комиссия сотрудника из доли РОП',
             ];
         @endphp

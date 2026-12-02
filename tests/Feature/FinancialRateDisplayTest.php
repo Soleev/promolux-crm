@@ -33,12 +33,12 @@ it('shows the posted rates in accruals cards and reports after an agreement chan
 
     $this->get('/crm/accruals')->assertOk()->assertSee('3,75%')->assertSee('1,25%')->assertDontSee('2,5%');
     expect(RecordDetails::get($accrual)['fields'])->toMatchArray([
-        'kind' => 'Сотруднику из доли владельца · 3,75%', 'rate_bps' => '3,75%',
+        'kind' => 'Сотруднику из доли маркетолога · 3,75%', 'rate_bps' => '3,75%',
     ]);
     $paymentDetails = RecordDetails::get($payment);
     expect(view('filament.record', ['record' => $payment, 'details' => $paymentDetails])->render())->toContain('3,75%', '1,25%');
     expect(app(Report::class)->register($owner, null, null)->pluck('kind')->all())->toContain(
-        'Сотруднику из доли владельца · 3,75%', 'Сотруднику из доли РОП · 1,25%',
+        'Сотруднику из доли маркетолога · 3,75%', 'Сотруднику из доли РОП · 1,25%',
     );
     expect($accrual->fresh()->rate_bps)->toBe(375);
 
@@ -48,7 +48,7 @@ it('shows the posted rates in accruals cards and reports after an agreement chan
 });
 
 it('never invents a missing historical rate and preserves confirmed zero and fractional rates', function () {
-    expect(CrmForms::accrualLabel(new Accrual(['kind' => 'manager_owner'])))->toBe('Сотруднику из доли владельца · Не подтверждена')
+    expect(CrmForms::accrualLabel(new Accrual(['kind' => 'manager_owner'])))->toBe('Сотруднику из доли маркетолога · Не подтверждена')
         ->and(CrmForms::rateLabel(0))->toBe('0%')
         ->and(CrmForms::rateLabel(1))->toBe('0,01%')
         ->and(CrmForms::rateLabel(250))->toBe('2,5%');

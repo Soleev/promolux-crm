@@ -3,6 +3,7 @@
 namespace App\Filament;
 
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\User;
 use App\Services\FinancialTerms;
 use Filament\Actions\Action;
@@ -55,30 +56,40 @@ final class FinancialTermsActions
             ->label('Подтвердить финансовые условия')
             ->icon('heroicon-o-check-badge')
             ->authorize(self::isOwner(...))
-            ->visible(fn (Order $record): bool => self::isOwner() && $record->financialTerms === null)
+            ->visible(fn (Order|Payment $record): bool => self::isOwner()
+                && ($record instanceof Order || ($record->calculation_status === 'needs_clarification' && $record->reversal_of === null && $record->order !== null))
+                && self::orderToConfirm($record)->financialTerms === null)
             ->modalSubmitActionLabel('Подтвердить условия')
-            ->fillForm(fn (Order $record): array => [
-                'seller_id' => $record->initial_seller_id,
-                'seller_role' => $record->initial_seller_role,
+            ->fillForm(fn (Order|Payment $record): array => [
+                'seller_id' => self::orderToConfirm($record)->initial_seller_id,
+                'seller_role' => self::orderToConfirm($record)->initial_seller_role,
             ])
             ->schema([
                 Select::make('seller_id')->label('Сотрудник по заказу')
                     ->options(fn (): array => User::query()->orderBy('name')->pluck('name', 'id')->all())
-                    ->disabled(fn (Order $record): bool => $record->initial_seller_id !== null)
+                    ->disabled(fn (Order|Payment $record): bool => self::orderToConfirm($record)->initial_seller_id !== null)
                     ->searchable()->required(),
                 Select::make('seller_role')->label('Роль сотрудника на дату заказа')
                     ->options(array_intersect_key(User::ROLE_LABELS, array_flip(['owner', 'rop', 'manager', 'designer'])))
-                    ->disabled(fn (Order $record): bool => $record->initial_seller_role !== null)
+                    ->disabled(fn (Order|Payment $record): bool => self::orderToConfirm($record)->initial_seller_role !== null)
                     ->required(),
                 ...self::recipients(historical: true),
                 ...self::fundingRates(),
                 self::preview(),
                 Textarea::make('reason')->label('Основание и источник подтверждения')->required()->minLength(5)->maxLength(5000),
             ])
-            ->action(function (Order $record, array $data): void {
-                app(FinancialTerms::class)->confirm($record, self::withBasisPoints($data));
+            ->action(function (Order|Payment $record, array $data): void {
+                app(FinancialTerms::class)->confirm(self::orderToConfirm($record), self::withBasisPoints($data));
                 Notification::make()->title('Финансовые условия подтверждены')->success()->send();
             });
+    }
+
+    private static function orderToConfirm(Order|Payment $record): Order
+    {
+        $order = $record instanceof Payment ? $record->order : $record;
+        abort_unless($order instanceof Order, 404);
+
+        return $order;
     }
 
     public static function showOrder(): Action
@@ -113,7 +124,7 @@ final class FinancialTermsActions
 
                 $terms->loadMissing(['owner', 'rop', 'seller']);
                 $shares = [
-                    'Владелец · '.$terms->owner->name => self::percent($ownerRate),
+                    'Маркетолог · '.$terms->owner->name => self::percent($ownerRate),
                     'РОП · '.$terms->rop->name => self::percent($ropRate),
                 ];
                 if ($hasSellerShare) {
@@ -160,7 +171,7 @@ final class FinancialTermsActions
 
     private static function recipients(bool $historical = false): array
     {
-        return collect(['owner' => 'Получатель доли владельца', 'rop' => 'Получатель доли РОП'])
+        return collect(['owner' => 'Получатель доли маркетолога', 'rop' => 'Получатель доли РОП'])
             ->map(fn (string $label, string $role): Select => Select::make($role.'_id')->label($label)
                 ->options(fn (): array => User::query()
                     ->when(! $historical, fn ($query) => $query->where('active', true)->where('role', $role))
@@ -171,7 +182,7 @@ final class FinancialTermsActions
 
     private static function fundingRates(): array
     {
-        return collect(['owner' => 'владельца', 'rop' => 'РОП'])
+        return collect(['owner' => 'маркетолога', 'rop' => 'РОП'])
             ->map(fn (string $label, string $role): TextInput => TextInput::make($role.'_funding_percent')
                 ->label('Доля сотрудника за счёт '.$label)->suffix('%')->inputMode('decimal')
                 ->rule('regex:/^(?:[0-4](?:[.,][0-9]{1,2})?|5(?:[.,]0{1,2})?)$/D')
@@ -218,7 +229,7 @@ final class FinancialTermsActions
             $rop = $standard ? 250 : self::basisPoints($get('rop_funding_percent'));
 
             return ['standard' => $standard, 'shares' => $owner === null || $rop === null ? [] : [
-                'Владелец · '.(User::find($get('owner_id'))?->name ?? 'Получатель не выбран') => self::percent(500 - $owner),
+                'Маркетолог · '.(User::find($get('owner_id'))?->name ?? 'Получатель не выбран') => self::percent(500 - $owner),
                 'РОП · '.(User::find($get('rop_id'))?->name ?? 'Получатель не выбран') => self::percent(500 - $rop),
                 'Сотрудник' => self::percent($owner + $rop),
             ]];

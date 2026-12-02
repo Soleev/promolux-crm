@@ -116,7 +116,7 @@ it('preserves table filters and search and loads only the nearest permitted open
     foreach ([['Позвонить сегодня', 'open', 1], ['Встреча завтра', 'open', 24], ['Уже выполнено', 'done', -1]] as [$title, $status, $hours]) {
         Task::create(['title' => $title, 'manager_id' => $manager->id, 'deal_id' => $deal->id, 'status' => $status, 'due_at' => now()->addHours($hours)]);
     }
-    Task::create(['title' => 'Скрытая задача владельца', 'manager_id' => $owner->id, 'deal_id' => $deal->id, 'status' => 'open', 'due_at' => now()]);
+    Task::create(['title' => 'Скрытая задача маркетолога', 'manager_id' => $owner->id, 'deal_id' => $deal->id, 'status' => 'open', 'due_at' => now()]);
     $this->actingAs($owner);
     $page = Livewire::test(ManageDeals::class)->filterTable('manager_id', $manager->id)->searchTable('Нужная')
         ->assertDontSee('data-deal-kanban', false)->assertSee('Нужная вывеска')->assertDontSee('Другой проект')

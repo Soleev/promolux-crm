@@ -49,7 +49,7 @@ it('searches orders and never serializes funding entries in manager Livewire res
         ->set('orderSearch', $order->number)->assertSee($order->number)
         ->call('showPayments', $order->id, $manager->id, 'UZS')->assertSee('Оплата №');
     $payload = $page->html().json_encode($page->snapshot).json_encode($page->effects);
-    foreach (['manager_owner', 'manager_rop', 'owner_gross', 'rop_gross', 'owner_funding_bps', 'rop_funding_bps', 'rate_bps', '2,5%', 'из доли владельца', 'из доли РОП', 'Финансы Promolux', 'SFP должен выплатить', 'Обязательства перед менеджерами', 'Вознаграждение после обязательств'] as $private) {
+    foreach (['manager_owner', 'manager_rop', 'owner_gross', 'rop_gross', 'owner_funding_bps', 'rop_funding_bps', 'rate_bps', '2,5%', 'из доли маркетолога', 'из доли РОП', 'Финансы Promolux', 'SFP должен выплатить', 'Обязательства перед менеджерами', 'Вознаграждение после обязательств'] as $private) {
         expect($payload)->not->toContain($private);
     }
     expect($page->instance()->getTableRecords())->toHaveCount(0);

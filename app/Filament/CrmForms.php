@@ -15,7 +15,6 @@ use App\Services\CatalogLines;
 use App\Services\ClientDirectory;
 use App\Services\CrmAccess;
 use App\Services\DealStages;
-use App\Services\Money;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\FileUpload;
@@ -117,20 +116,7 @@ class CrmForms
                 self::money(),
                 self::upload('document'), $notes(),
             ],
-            Payout::class => [
-                Hidden::make('idempotency_key')->default(fn () => (string) Str::uuid()),
-                Select::make('payer')->label('Плательщик')->options(fn () => ['SFP' => 'SFP'] + Accrual::where('payer', '!=', 'SFP')->distinct()->pluck('payer', 'payer')->all())->required()->default('SFP'),
-                self::relation('recipient_id', User::class, 'Фактический получатель', 'name', true),
-                DatePicker::make('paid_at')->native(false)->displayFormat('d.m.Y')->label('Дата выплаты')->default(today())->maxDate(today())->required(), self::money(),
-                Repeater::make('allocations')->label('Распределение по начислениям')->schema([
-                    Select::make('accrual_id')->label('Начисление')->options(fn () => Accrual::with(['beneficiary', 'payment.order'])
-                        ->withOutstandingAmounts()->where('amount_minor', '>', 0)
-                        ->whereNotIn('payment_id', Payment::query()->whereNotNull('reversal_of')->select('reversal_of'))
-                        ->get()->filter(fn ($a) => $a->outstanding_minor > 0)
-                        ->mapWithKeys(fn ($a) => [$a->id => '#'.$a->id.' · '.$a->payment->order->number.' · '.$a->beneficiary->name.' · '.self::accrualLabel($a).' · остаток '.Money::display($a->outstanding_minor)]))->searchable()->required(),
-                    self::money(),
-                ])->minItems(1)->defaultItems(1)->columnSpanFull(), $notes(),
-            ],
+            Payout::class => PayoutForm::fields(),
             Expense::class => [
                 DatePicker::make('paid_at')->native(false)->displayFormat('d.m.Y')->label('Дата')->default(today())->required(),
                 TextInput::make('category')->label('Категория')->required(), self::money(),

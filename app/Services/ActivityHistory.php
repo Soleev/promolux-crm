@@ -55,6 +55,7 @@ class ActivityHistory
         'converted' => 'Преобразование', 'items_replaced' => 'Состав заказа', 'account_saved' => 'Учётная запись',
         'order_cancelled' => 'Отмена заказа', 'order_restored' => 'Восстановление заказа',
         'historical_accruals_confirmed' => 'Подтверждение исторических начислений',
+        'distribution_confirmed' => 'Распределение выплаты',
     ];
 
     private const RESOURCES = [
@@ -166,7 +167,38 @@ class ActivityHistory
         foreach (self::REFERENCES as $key => $type) {
             $references[$key] = empty($ids[$key]) ? collect() : self::objects($type, $ids[$key]);
         }
+        $legacyEvents = [];
 
+        foreach ($events as $event) {
+            if (
+                $event->subject_type === Payout::class
+                && $event->event === 'distribution_confirmed'
+                && isset($subjects[Payout::class][$event->subject_id])
+                && ! array_key_exists('allocation_count', $snapshots[$event->id][1])
+            ) {
+                $legacyEvents[$event->id] = $event->subject_id;
+            }
+        }
+
+        if ($legacyEvents !== []) {
+            $payouts = CrmAccess::query(Payout::class)
+                ->whereKey(array_unique(array_values($legacyEvents)))
+                ->select(['id', 'amount_minor', 'currency', 'paid_at'])
+                ->withCount('allocations')
+                ->get()
+                ->keyBy('id');
+
+            foreach ($legacyEvents as $eventId => $payoutId) {
+                if ($payout = $payouts->get($payoutId)) {
+                    $snapshots[$eventId][1] += [
+                        'amount_minor' => $payout->amount_minor,
+                        'currency' => $payout->currency,
+                        'paid_at' => $payout->paid_at->format('Y-m-d'),
+                        'allocation_count' => $payout->allocations_count,
+                    ];
+                }
+            }
+        }
         $rows = [];
         foreach ($events as $event) {
             $type = $event->subject_type;
@@ -246,7 +278,12 @@ class ActivityHistory
                 'reason' => 'Основание подтверждения начислений',
             ],
             Expense::class => $money + ['category' => 'Категория', 'order_id' => 'Заказ'],
-            Payout::class => $money + ['notes' => 'Примечание'],
+            Payout::class => $money + [
+                'notes' => 'Примечание',
+                'mode' => 'Способ распределения',
+                'allocation_count' => 'Количество погашенных начислений',
+                'balance_after_minor' => 'Остаток выбранному получателю после выплаты',
+            ],
             Accrual::class => $money, Allocation::class => $money + ['payout_id' => 'Выплата'],
             Refund::class => $money + $customer + [
                 'order_id' => 'Заказ', 'number' => 'Номер возврата', 'status' => 'Статус возврата',
@@ -298,6 +335,7 @@ class ActivityHistory
                 'communication' => 'Добавлена заметка о звонке или встрече', 'converted' => 'Из сделки создан заказ',
                 'account_saved' => 'Сохранена учётная запись', 'order_cancelled' => 'Заказ отменён',
                 'historical_accruals_confirmed' => 'Подтверждены исторические начисления',
+                'distribution_confirmed' => 'Подтверждено распределение выплаты',
                 'order_restored' => 'Заказ восстановлен', default => 'Событие истории',
             };
         }
@@ -398,6 +436,13 @@ class ActivityHistory
             };
 
             return $labels[$value] ?? 'Статус не распознан';
+        }
+        if ($type === Payout::class && $key === 'mode') {
+            return match ($value) {
+                'auto' => 'Автоматически (FIFO)',
+                'manual' => 'Вручную',
+                default => 'Способ не указан',
+            };
         }
         if ($key === 'role') {
             return User::ROLE_LABELS[$value] ?? 'Роль не указана';

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Accrual;
+use App\Models\Activity;
 use App\Models\CashReceipt;
 use App\Models\Order;
 use App\Models\OrderFinancialTerms;
@@ -160,6 +161,9 @@ class Ledger
     public function payout(array $input): Payout
     {
         $this->owner();
+        if (isset($input['mode'])) {
+            return $this->postDistribution($input);
+        }
         $data = Validator::make($input + ['currency' => 'UZS'], [
             'idempotency_key' => 'required|uuid', 'payer' => 'required|string|max:100',
             'recipient_id' => 'required|exists:users,id', 'paid_at' => 'required|date_format:Y-m-d|before_or_equal:today',
@@ -221,10 +225,56 @@ class Ledger
                     $this->fail('Сумма выплаты превышает остаток после зачёта встречной задолженности.');
                 }
             }
-            $payout = Payout::create(collect($data)->except(['amount', 'allocations'])->all() + ['amount_minor' => $amount]);
-            foreach ($rows as $row) {
-                $payout->allocations()->create($row);
+
+            return $this->recordPayout($data, $amount, $rows);
+        }, 3);
+    }
+
+    private function recordPayout(array $data, int $amount, array $rows): Payout
+    {
+        $payout = Payout::create(collect($data)->only(['idempotency_key', 'payer', 'recipient_id', 'paid_at', 'notes'])->all() + ['currency' => 'UZS', 'amount_minor' => $amount]);
+        foreach ($rows as $row) {
+            $payout->allocations()->create($row);
+        }
+
+        return $payout;
+    }
+
+    private function postDistribution(array $input): Payout
+    {
+        $distribution = app(PayoutDistribution::class);
+        $data = $distribution->validated($input);
+        $accounts = $distribution->accounts($data);
+
+        return DB::transaction(function () use ($input, $data, $accounts, $distribution): Payout {
+            $this->lockCommissionAccounts($accounts);
+            $token = $input['token'] ?? '';
+            if ($existing = Payout::where('idempotency_key', $data['idempotency_key'])->first()) {
+                $audit = Activity::where('subject_type', Payout::class)->where('subject_id', $existing->id)->where('event', 'distribution_confirmed')->first();
+                if ($audit && $audit->changes['token'] === $token && $audit->changes['request'] === $distribution->requestHash($data)) {
+                    return $existing;
+                }
+                throw ValidationException::withMessages(['amount' => 'Ключ уже использован для другой выплаты.']);
             }
+            $plan = $distribution->plan($data, $accounts);
+            if (! $plan['valid'] || ! is_string($token) || ! hash_equals($plan['token'], $token)) {
+                throw ValidationException::withMessages(['amount' => 'Проверьте остатки и повторите предварительный расчёт.']);
+            }
+            $rows = [];
+            foreach ($plan['rows'] as $id => $part) {
+                $rows[] = ['accrual_id' => $id, 'amount_minor' => $part];
+            }
+            $payout = $this->recordPayout($data, Money::parse($data['amount']), $rows);
+            $payout->recordActivity('distribution_confirmed', [
+                'request' => $distribution->requestHash($data),
+                'token' => $token,
+                'mode' => $data['mode'],
+                'amount_minor' => $payout->amount_minor,
+                'currency' => $payout->currency,
+                'paid_at' => $payout->paid_at->format('Y-m-d'),
+                'allocation_count' => $plan['count'],
+                'balance_after_minor' => $plan['after'],
+            ]);
 
             return $payout;
         }, 3);

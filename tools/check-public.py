@@ -80,7 +80,15 @@ def commit_metadata(sha, approved_sha):
         and message.strip() == b'Release v0.6.3: personal deals and quick task creation'
         and sorted(git('diff-tree', '--no-renames', '--no-commit-id', '--name-only', '-r', sha).splitlines()) == [b'.env.example', b'.env.production.example', b'app/Filament/Pages/MyDay.php', b'config/app.php', b'config/releases.php', b'public/build/assets/app-BNFGefit.css', b'public/build/assets/app-T2jbyWqG.css', b'public/build/assets/fonts-C9MNnjVw.css', b'public/build/assets/fonts-CYj0rHqG.css', b'public/build/assets/theme-BbO7-bED.css', b'public/build/assets/theme-CzzCsfVr.css', b'public/build/fonts-manifest.json', b'public/build/manifest.json', b'resources/css/filament/admin/theme.css', b'resources/views/filament/pages/my-day.blade.php', b'tests/Feature/MyDayHelpTest.php', b'tools/check-public.py']
     )
-    release_062 = release_062 or release_dates_062 or release_063
+    release_dates_063 = (
+        actual_parents == [b'8b14d2d4da136cdf5a90ad39813748c006c39623']
+        and message == b'Record production publication dates for v0.6.1 through v0.6.3\n'
+        and git('diff-tree', '--no-renames', '--no-commit-id', '--name-only', '-r', '-z', sha)
+            == b'config/releases.php\0tools/check-public.py\0'
+        and git('rev-parse', sha + ':config/releases.php').strip()
+            == b'243e1b73a9fa7a22ca91e444ca24cb9ae1a2dff1'
+    )
+    owner_release = release_062 or release_dates_062 or release_063 or release_dates_063
     # One bounded scanner-repair commit may use the already-approved owner's
     # identity when the GitHub connector cannot set a noreply author.
     repair = (
@@ -90,9 +98,9 @@ def commit_metadata(sha, approved_sha):
         and git('diff-tree', '--no-commit-id', '--name-only', '-r', sha).splitlines()
             == [b'tools/check-public.py']
     )
-    if sha not in parents and sha != approved_sha and not published and not merge and not repair and not release_062:
+    if sha not in parents and sha != approved_sha and not published and not merge and not repair and not owner_release:
         return raw
-    if published or merge or repair or release_062:
+    if published or merge or repair or owner_release:
         # Check against the actual raw commit object, never just displayed metadata.
         object_header = b'commit ' + str(len(raw)).encode() + b'\0'
         if hashlib.sha1(object_header + raw).hexdigest() != sha:
@@ -110,8 +118,10 @@ def commit_metadata(sha, approved_sha):
             b'author': (b'Shoxrux', EMAIL_DIGEST),
             b'committer': (b'Shoxrux', EMAIL_DIGEST),
         }
-    elif release_062:
+    elif owner_release:
         expected_parents = [
+            b'8b14d2d4da136cdf5a90ad39813748c006c39623'
+            if release_dates_063 else
             b'a4127389f3bff44ae082de44ada8db810f55e6f7'
             if release_dates_062 else
             b'c13518ad8d749e91eb60fd35dc138e83657d888d'

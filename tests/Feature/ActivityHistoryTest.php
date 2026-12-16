@@ -164,3 +164,27 @@ it('rechecks journal visibility on an already mounted Livewire page', function (
     $this->actingAs($manager);
     $page->call('$refresh')->assertForbidden();
 });
+
+it('localizes seller references, preserves snapshots and batches names without exposing a hidden participant', function () {
+    [$owner, $rop, $manager, $order] = crmScenario();
+    $order->recordActivity('updated', [
+        'before' => ['manager_id' => $manager->id, 'manager_name' => 'Имя на дату заказа', 'client_id' => 999991],
+        'after' => ['manager_id' => $rop->id, 'initial_seller_id' => $manager->id, 'initial_seller_role' => 'manager',
+            'client_id' => $order->client_id, 'token' => 'PRIVATE-062'],
+    ]);
+    $event = Activity::latest('id')->first();
+    $raw = $event->getRawOriginal('changes');
+    $row = ActivityHistory::forRecord($order)[0];
+    $fields = collect($row['fields'])->keyBy('label');
+    expect($row['actor'])->toBe($owner->name)
+        ->and($fields['Ответственный']['before'])->toBe('Имя на дату заказа')
+        ->and($fields['Ответственный']['after'])->toBe($rop->name)
+        ->and($fields['Первоначальный продавец']['after'])->toBe($manager->name)
+        ->and($fields['Роль первоначального продавца']['after'])->toBe(User::ROLE_LABELS['manager'])
+        ->and($fields['Клиент']['before'])->toBe('Клиент № 999991')
+        ->and($fields['Клиент']['after'])->toBe($order->client->name)
+        ->and($event->fresh()->getRawOriginal('changes'))->toBe($raw);
+    $this->actingAs($manager);
+    $restricted = json_encode(ActivityHistory::forRecord($order), JSON_UNESCAPED_UNICODE);
+    expect($restricted)->not->toContain($rop->name, 'PRIVATE-062', '999991');
+});

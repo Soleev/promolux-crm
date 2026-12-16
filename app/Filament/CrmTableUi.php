@@ -63,7 +63,7 @@ class CrmTableUi
             'won', 'ready', 'delivered', 'done', 'calculated', 'accepted', 'completed', 'Оплачен', 'Полный возврат' => 'success',
             'lost', 'cancelled', 'reversed', 'rejected', 'error', 'overdue' => 'danger',
             'qualifying', 'design', 'production', 'in_progress' => 'info',
-            'estimate', 'approved', 'needs_clarification', 'pending', 'Не оплачен', 'Частично оплачен', 'Переплата', 'Частичный возврат', 'due_today' => 'warning',
+            'estimate', 'approved', 'needs_clarification', 'pending', 'Не оплачен', 'Частично оплачен', 'Переплата', 'Частичный возврат', 'Незавершённый возврат', 'due_today' => 'warning',
             'proposal' => 'primary',
             default => 'gray',
         };

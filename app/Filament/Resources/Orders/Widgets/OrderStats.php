@@ -9,6 +9,10 @@ use Filament\Widgets\StatsOverviewWidget\Stat;
 
 class OrderStats extends StatsOverviewWidget
 {
+    protected $listeners = ['orders-changed' => '$refresh'];
+
+    protected ?string $pollingInterval = null;
+
     protected function getStats(): array
     {
         $counts = OrderOverview::counts();

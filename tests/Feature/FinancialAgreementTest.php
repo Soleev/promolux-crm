@@ -493,3 +493,74 @@ it('keeps order terms actions inside the actions menu and labels read-only dialo
     $this->actingAs($this->manager);
     Livewire::test(MyDay::class)->mountAction('myFinancialAgreement')->assertMountedActionModalSee('Закрыть');
 });
+
+it('confirms missing order terms before payment and refreshes the owner tab', function (string $role) {
+    $seller = $this->{$role};
+    $order = financialAgreementLegacyOrder($seller);
+    $order->update(['status' => 'delivered']);
+    $cancelled = financialAgreementLegacyOrder($seller);
+    $cancelled->update(['status' => 'cancelled']);
+    $booked = financialAgreementOrder($seller);
+    $page = Livewire::test(ManageOrders::class)->set('activeTab', 'missingTerms')
+        ->assertCanSeeTableRecords([$order])->assertCanNotSeeTableRecords([$cancelled, $booked])
+        ->mountTableAction('details', $order)->assertMountedActionModalSee('Согласовать финансовые условия');
+    $count = fn () => (int) $page->instance()->getCachedTabs()['missingTerms']->getBadge();
+    expect($count())->toBe(1);
+    $page->unmountTableAction()->mountTableAction('confirmFinancialTerms', $order)
+        ->assertTableActionDataSet(['seller_id' => $seller->id, 'seller_role' => $role, 'owner_id' => $this->owner->id,
+            'rop_id' => $this->rop->id, 'owner_funding_percent' => $role === 'manager' ? '2.50' : '0.00'])
+        ->setTableActionData(['reason' => 'Проверено по договору'])->callMountedTableAction()
+        ->assertHasNoTableActionErrors()->assertCanNotSeeTableRecords([$order]);
+    expect($count())->toBe(0)->and($order->fresh()->financialTerms->confirmed_by)->toBe($this->owner->id);
+    $this->assertDatabaseCount('accruals', 0);
+    $page->set('activeTab', 'all')->assertTableActionHidden('confirmFinancialTerms', $order->fresh());
+    expect(fn () => $this->terms->confirm($order, []))->toThrow(ValidationException::class);
+    $payment = $this->ledger->payment(financialAgreementPaymentInput($order));
+    expect($payment->calculation_status)->toBe('calculated')->and($payment->accruals)->toHaveCount($role === 'manager' ? 4 : 2);
+})->with(['manager', 'owner', 'rop']);
+
+it('suggests the original sellers individual rates at order time after reassignment and a later rate change', function () {
+    $this->terms->publish($this->manager, financialAgreementSettings($this->owner, $this->rop, 325, 125));
+    $order = financialAgreementLegacyOrder($this->manager);
+    $order->forceFill(['initial_seller_id' => $this->manager->id, 'initial_seller_role' => 'manager'])->saveQuietly();
+    $this->travel(1)->day();
+    $order->update(['manager_id' => $this->rop->id]);
+    $this->terms->publish($this->manager, financialAgreementSettings($this->owner, $this->rop, 100, 200));
+
+    Livewire::test(ManageOrders::class)->mountTableAction('confirmFinancialTerms', $order)
+        ->assertTableActionDataSet([
+            'seller_id' => $this->manager->id, 'seller_role' => 'manager',
+            'owner_funding_percent' => '3.25', 'rop_funding_percent' => '1.25',
+        ])->setTableActionData(['reason' => 'Сверено с договором на дату заказа'])
+        ->callMountedTableAction()->assertHasNoTableActionErrors();
+
+    expect($order->fresh()->financialTerms->seller_id)->toBe($this->manager->id)
+        ->and($order->fresh()->financialTerms->owner_funding_bps)->toBe(325)
+        ->and($order->fresh()->financialTerms->rop_funding_bps)->toBe(125);
+});
+
+it('keeps previous payments and their accruals intact when resolving another order', function () {
+    $posted = $this->ledger->payment(financialAgreementPaymentInput(financialAgreementOrder($this->manager)));
+    $before = $posted->accruals()->get()->toArray();
+    $order = financialAgreementLegacyOrder($this->manager);
+    $old = $this->ledger->payment(financialAgreementPaymentInput($order));
+    Livewire::test(ManageOrders::class)->callTableAction('confirmFinancialTerms', $order, data: ['reason' => 'Проверено по договору'])
+        ->assertHasNoTableActionErrors()->assertNotified('Финансовые условия подтверждены');
+    expect($old->fresh()->calculation_status)->toBe('needs_clarification')
+        ->and($old->accruals)->toBeEmpty()->and($posted->accruals()->get()->toArray())->toBe($before);
+});
+
+it('denies the missing terms tab and confirmation to non-owner roles', function (string $role) {
+    $actor = $this->{$role};
+    $order = financialAgreementLegacyOrder($actor);
+    $this->actingAs($actor);
+    if ($role === 'cashier') {
+        Livewire::test(ManageOrders::class)->assertForbidden();
+    } else {
+        Livewire::test(ManageOrders::class)->assertDontSee('Без финансовых условий')
+            ->assertTableActionHidden('confirmFinancialTerms', $order)
+            ->mountTableAction('confirmFinancialTerms', $order)->assertActionNotMounted('confirmFinancialTerms');
+    }
+    expect(fn () => $this->terms->confirm($order, []))->toThrow(HttpException::class)
+        ->and($order->financialTerms()->exists())->toBeFalse();
+})->with(['manager', 'designer', 'rop', 'cashier']);

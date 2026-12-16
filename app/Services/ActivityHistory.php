@@ -55,6 +55,7 @@ class ActivityHistory
         'converted' => 'Преобразование', 'items_replaced' => 'Состав заказа', 'account_saved' => 'Учётная запись',
         'order_cancelled' => 'Отмена заказа', 'order_restored' => 'Восстановление заказа',
         'historical_accruals_confirmed' => 'Подтверждение исторических начислений',
+        'cash_receipt_resolved' => 'Урегулирование наличных',
         'distribution_confirmed' => 'Распределение выплаты',
     ];
 
@@ -66,7 +67,11 @@ class ActivityHistory
     ];
 
     private const REFERENCES = [
-        'created_by' => User::class, 'manager_id' => User::class, 'beneficiary_id' => User::class,
+        'created_by' => User::class, 'manager_id' => User::class, 'beneficiary_id' => User::class, 'collector_id' => User::class,
+        'initial_seller_id' => User::class, 'seller_id' => User::class, 'confirmed_by' => User::class,
+        'owner_id' => User::class, 'rop_id' => User::class, 'recipient_id' => User::class,
+        'cashier_id' => User::class, 'approved_by' => User::class, 'executed_by' => User::class,
+        'closed_by' => User::class, 'actor_id' => User::class,
         'client_id' => Client::class, 'order_id' => Order::class, 'deal_id' => Deal::class,
         'payout_id' => Payout::class, 'refund_id' => Refund::class, 'payment_id' => Payment::class,
         'accrual_id' => Accrual::class,
@@ -114,6 +119,52 @@ class ActivityHistory
         return CrmAccess::query($type)->whereKey(array_unique($ids))->get($columns)->keyBy('id');
     }
 
+    private static function references(array $ids): array
+    {
+        $groups = [];
+        foreach ($ids as $field => $keys) {
+            $type = self::REFERENCES[$field];
+            $groups[$type] = array_merge($groups[$type] ?? [], $keys);
+        }
+        $objects = [];
+        foreach ($groups as $type => $keys) {
+            $objects[$type] = self::objects($type, $keys);
+        }
+
+        return array_map(fn (string $type) => $objects[$type] ?? collect(), self::REFERENCES);
+    }
+
+    public static function namedParticipants(array $attributes): array
+    {
+        $ids = [];
+        foreach (array_intersect_key($attributes, self::REFERENCES) as $field => $id) {
+            if (is_numeric($id) && in_array(self::REFERENCES[$field], [Client::class, User::class], true)) {
+                $ids[$field] = [(int) $id];
+            }
+        }
+        $references = self::references($ids);
+        foreach ($ids as $field => [$id]) {
+            $attributes[$field] = self::referenceName($field, $id, $references);
+        }
+
+        return $attributes;
+    }
+
+    private static function referenceName(string $key, int $id, array $references, array $snapshot = []): string
+    {
+        $ref = $references[$key][$id] ?? null;
+        $owner = auth()->user()->role === 'owner';
+        if (! $ref && ! $owner) {
+            return 'Объект недоступен';
+        }
+        $name = $snapshot[preg_replace('/_id$/', '', $key).'_name'] ?? null;
+        if (is_string($name) && trim($name) !== '') {
+            return $name;
+        }
+
+        return $ref?->name ?? $ref?->title ?? self::TYPES[self::REFERENCES[$key]].' № '.$id;
+    }
+
     private static function snapshots(Activity $event): array
     {
         $data = is_array($event->changes) ? $event->changes : [];
@@ -146,6 +197,9 @@ class ActivityHistory
         $ids = [];
         $snapshots = [];
         foreach ($events as $event) {
+            if ($event->actor_id) {
+                $ids['actor_id'][] = $event->actor_id;
+            }
             $subject = $subjects[$event->subject_type][$event->subject_id] ?? null;
             $snapshots[$event->id] = $subject ? self::snapshots($event) : [[], []];
             if ($subject instanceof CashReceipt || $subject instanceof OrderItem || $subject instanceof OrderFinancialTerms) {
@@ -163,10 +217,7 @@ class ActivityHistory
                 }
             }
         }
-        $references = [];
-        foreach (self::REFERENCES as $key => $type) {
-            $references[$key] = empty($ids[$key]) ? collect() : self::objects($type, $ids[$key]);
-        }
+        $references = self::references($ids);
         $legacyEvents = [];
 
         foreach ($events as $event) {
@@ -212,7 +263,7 @@ class ActivityHistory
                         if (array_key_exists($key, $snapshot)) {
                             $currency = $snapshot['currency'] ?? $subject->currency
                                 ?? ($references['refund_id'][$subject->refund_id] ?? null)?->currency;
-                            $field[$side] = self::value($type, $key, $snapshot[$key], $references, $currency);
+                            $field[$side] = self::value($type, $key, $snapshot[$key], $references, $currency, $snapshot);
                         }
                     }
                     if (count($field) > 1) {
@@ -238,7 +289,7 @@ class ActivityHistory
                 'title' => $subject instanceof OrderFinancialTerms ? 'Подтверждены финансовые условия заказа' : ($subject ? self::title($event, $before, $after) : 'Событие истории'),
                 'category' => self::EVENTS[$event->event] ?? 'Событие',
                 'subject' => $caption,
-                'actor' => $event->actor?->name ?? ($event->actor_id ? 'Сотрудник недоступен' : 'Автор не указан'),
+                'actor' => $event->actor_id ? self::referenceName('actor_id', $event->actor_id, $references, $after) : 'Автор не указан',
                 'date' => $event->created_at?->timezone('Asia/Tashkent')->format('d.m.Y H:i') ?? 'Не указано',
                 'url' => $links && $subject && $resource ? $resource::getUrl('index', [
                     'tableAction' => $target instanceof Refund ? 'refundDetails' : 'details', 'tableActionRecord' => $target->id,
@@ -258,34 +309,35 @@ class ActivityHistory
 
     private static function fields(string $type): array
     {
-        $manager = ['manager_id' => 'Ответственный менеджер'];
+        $manager = ['manager_id' => 'Ответственный'];
         $customer = ['client_id' => 'Клиент'];
         $related = ['order_id' => 'Заказ', 'deal_id' => 'Сделка'];
-        $production = ['status' => 'Статус производства', 'due_at' => 'Срок заказа', 'items' => 'Позиции'];
+        $production = ['status' => 'Статус производства', 'due_at' => 'Срок исполнения', 'items' => 'Позиции'];
         $money = ['amount_minor' => 'Сумма', 'paid_at' => 'Дата операции'];
 
         return match ($type) {
-            OrderFinancialTerms::class => ['order_id' => 'Заказ', 'confirmed_at' => 'Дата подтверждения', 'confirmation_reason' => 'Основание'],
+            OrderFinancialTerms::class => ['order_id' => 'Заказ', 'seller_id' => 'Первоначальный продавец', 'seller_role' => 'Роль первоначального продавца',
+                'owner_id' => 'Маркетолог', 'rop_id' => 'РОП', 'confirmed_by' => 'Согласовал', 'confirmed_at' => 'Дата согласования', 'confirmation_reason' => 'Основание'],
             Client::class => ['name' => 'Название клиента', 'phone' => 'Телефон', 'email' => 'Электронная почта', 'contacts' => 'Контактные лица', 'notes' => 'Примечание', 'message' => 'Заметка', 'source' => 'Источник'] + $manager,
             Deal::class => ['title' => 'Название сделки', 'status' => 'Этап сделки', 'lost_reason' => 'Причина отказа', 'description' => 'Описание', 'items' => 'Позиции'] + $manager + $customer + ['order_id' => 'Заказ'],
-            Order::class => $production + $manager + $customer + ['description' => 'Описание', 'deal_id' => 'Сделка', 'reason' => 'Причина отмены'],
+            Order::class => $production + $manager + $customer + ['initial_seller_id' => 'Первоначальный продавец', 'initial_seller_role' => 'Роль первоначального продавца', 'description' => 'Описание', 'deal_id' => 'Сделка', 'reason' => 'Причина отмены'],
             Task::class => ['created_by' => 'Постановщик', 'manager_id' => 'Исполнитель', 'title' => 'Название задачи', 'status' => 'Статус задачи', 'due_at' => 'Срок выполнения', 'notes' => 'Примечание'] + $manager + $customer + $related,
             OrderItem::class => ['name' => 'Продукция', 'quantity' => 'Количество', 'price_minor' => 'Цена', 'order_id' => 'Заказ'],
-            CashReceipt::class => ['amount_minor' => 'Сумма', 'status' => 'Состояние наличных', 'collected_at' => 'Получено от клиента', 'handed_at' => 'Принято кассиром', 'reason' => 'Причина', 'order_id' => 'Заказ'],
-            Payment::class => $money + [
+            CashReceipt::class => ['amount_minor' => 'Сумма', 'status' => 'Состояние наличных', 'collected_at' => 'Дата получения наличных', 'handed_at' => 'Дата передачи наличных', 'cashier_id' => 'Кассир', 'resolution' => 'Основание', 'returned_on' => 'Дата фактического возврата', 'collector_id' => 'Сотрудник', 'reason' => 'Причина', 'order_id' => 'Заказ'],
+            Payment::class => $money + ['manager_id' => 'Продавец',
                 'notes' => 'Примечание', 'method' => 'Способ оплаты', 'order_id' => 'Заказ',
                 'original_paid_at' => 'Исходная дата оплаты', 'confirmed_at' => 'Дата подтверждения начислений',
                 'reason' => 'Основание подтверждения начислений',
             ],
             Expense::class => $money + ['category' => 'Категория', 'order_id' => 'Заказ'],
-            Payout::class => $money + [
+            Payout::class => $money + ['recipient_id' => 'Получатель выплаты',
                 'notes' => 'Примечание',
                 'mode' => 'Способ распределения',
                 'allocation_count' => 'Количество погашенных начислений',
                 'balance_after_minor' => 'Остаток выбранному получателю после выплаты',
             ],
-            Accrual::class => $money, Allocation::class => $money + ['payout_id' => 'Выплата'],
-            Refund::class => $money + $customer + [
+            Accrual::class => $money + ['beneficiary_id' => 'Получатель комиссии', 'payment_id' => 'Оплата'], Allocation::class => $money + ['payout_id' => 'Выплата'],
+            Refund::class => $money + $customer + ['created_by' => 'Автор заявки', 'approved_by' => 'Согласовал', 'executed_by' => 'Выполнил', 'closed_by' => 'Закрыл',
                 'order_id' => 'Заказ', 'number' => 'Номер возврата', 'status' => 'Статус возврата',
                 'reason' => 'Причина возврата', 'method' => 'Способ возврата', 'source' => 'Источник выдачи',
                 'approved_at' => 'Согласован', 'executed_at' => 'Фактически выполнен', 'close_reason' => 'Причина закрытия',
@@ -335,6 +387,7 @@ class ActivityHistory
                 'communication' => 'Добавлена заметка о звонке или встрече', 'converted' => 'Из сделки создан заказ',
                 'account_saved' => 'Сохранена учётная запись', 'order_cancelled' => 'Заказ отменён',
                 'historical_accruals_confirmed' => 'Подтверждены исторические начисления',
+                'cash_receipt_resolved' => ($after['resolution'] ?? null) === 'returned' ? 'Наличные возвращены клиенту' : 'Запись о наличных отменена',
                 'distribution_confirmed' => 'Подтверждено распределение выплаты',
                 'order_restored' => 'Заказ восстановлен', default => 'Событие истории',
             };
@@ -342,6 +395,7 @@ class ActivityHistory
 
         return match (true) {
             $type === CashReceipt::class && $status === 'accepted' => 'Подтверждена передача наличных в SFP',
+            $type === CashReceipt::class && $status === 'cancelled' => 'Запись о наличных отменена',
             $type === CashReceipt::class && $status === 'reversed' => 'Проведено сторно',
             $type === Deal::class && $status === 'won' => 'Сделка согласована',
             $type === Deal::class && $status === 'lost' => 'Сделка признана проигранной',
@@ -411,7 +465,7 @@ class ActivityHistory
         return $lines ? implode("\n", $lines) : 'Подробности недоступны';
     }
 
-    private static function value(string $type, string $key, mixed $value, array $references, mixed $currency): string
+    private static function value(string $type, string $key, mixed $value, array $references, mixed $currency, array $snapshot): string
     {
         if ($value === null || $value === '' || $value === []) {
             return 'Не указано';
@@ -423,9 +477,9 @@ class ActivityHistory
             return 'Подробности недоступны';
         }
         if (isset($references[$key])) {
-            $ref = $references[$key][$value] ?? null;
-
-            return $ref ? ($ref->name ?? $ref->title ?? self::TYPES[$ref::class].' № '.$ref->id) : 'Объект недоступен';
+            return ctype_digit((string) $value)
+                ? self::referenceName($key, (int) $value, $references, $snapshot)
+                : 'Объект недоступен';
         }
         if ($key === 'status') {
             $labels = match ($type) {
@@ -437,6 +491,9 @@ class ActivityHistory
 
             return $labels[$value] ?? 'Статус не распознан';
         }
+        if ($type === CashReceipt::class && $key === 'resolution') {
+            return CashReceipt::CANCELLATION_KINDS[$value] ?? 'Основание не указано';
+        }
         if ($type === Payout::class && $key === 'mode') {
             return match ($value) {
                 'auto' => 'Автоматически (FIFO)',
@@ -444,7 +501,7 @@ class ActivityHistory
                 default => 'Способ не указан',
             };
         }
-        if ($key === 'role') {
+        if (in_array($key, ['role', 'initial_seller_role', 'seller_role'], true)) {
             return User::ROLE_LABELS[$value] ?? 'Роль не указана';
         }
         if ($key === 'method' && in_array($type, [Refund::class, CommissionSettlement::class], true)) {
@@ -461,7 +518,7 @@ class ActivityHistory
             return is_string($currency) && $currency !== 'UZS'
                 ? Money::format((int) $value).' '.$currency : Money::display((int) $value);
         }
-        if (str_ends_with($key, '_at') || $key === 'settled_on') {
+        if (str_ends_with($key, '_at') || in_array($key, ['settled_on', 'returned_on'], true)) {
             if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}(?:$|[T ])/D', $value)) {
                 return 'Дата не распознана';
             }

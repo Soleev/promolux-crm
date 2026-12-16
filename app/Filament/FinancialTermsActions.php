@@ -13,6 +13,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Components\View as SchemaView;
 use Illuminate\Contracts\View\View;
 use Illuminate\Validation\ValidationException;
@@ -53,23 +54,48 @@ final class FinancialTermsActions
     public static function confirmOrder(): Action
     {
         return Action::make('confirmFinancialTerms')
-            ->label('Подтвердить финансовые условия')
+            ->label(fn (Order|Payment $record): string => $record instanceof Order ? 'Согласовать финансовые условия' : 'Подтвердить финансовые условия')
             ->icon('heroicon-o-check-badge')
             ->authorize(self::isOwner(...))
             ->visible(fn (Order|Payment $record): bool => self::isOwner()
                 && ($record instanceof Order || ($record->calculation_status === 'needs_clarification' && $record->reversal_of === null && $record->order !== null))
                 && self::orderToConfirm($record)->financialTerms === null)
             ->modalSubmitActionLabel('Подтвердить условия')
-            ->fillForm(fn (Order|Payment $record): array => [
-                'seller_id' => self::orderToConfirm($record)->initial_seller_id,
-                'seller_role' => self::orderToConfirm($record)->initial_seller_role,
-            ])
+            ->modalDescription('Проверьте продавца, его роль и ставки на дату заказа. Текущий ответственный может отличаться от первоначального продавца.')
+            ->fillForm(function (Order|Payment $record): array {
+                $order = self::orderToConfirm($record);
+                $seller = $order->initial_seller_id ?? $order->manager_id;
+                $role = $order->initial_seller_role ?? User::find($seller)?->role;
+
+                return ['seller_id' => $seller, 'seller_role' => $role] + self::suggestedTerms($order, $seller, $role);
+            })
             ->schema([
-                Select::make('seller_id')->label('Сотрудник по заказу')
+                Select::make('seller_id')->label('Первоначальный продавец')->live()
+                    ->afterStateUpdated(function (Order|Payment $record, Set $set, ?string $state, ?string $old): void {
+                        if ($state === $old) {
+                            return;
+                        }
+
+                        $order = self::orderToConfirm($record);
+                        $role = $order->initial_seller_role ?? User::find($state)?->role;
+                        $set('seller_role', $role);
+                        foreach (self::suggestedTerms($order, $state, $role) as $key => $value) {
+                            $set($key, $value);
+                        }
+                    })
                     ->options(fn (): array => User::query()->orderBy('name')->pluck('name', 'id')->all())
                     ->disabled(fn (Order|Payment $record): bool => self::orderToConfirm($record)->initial_seller_id !== null)
                     ->searchable()->required(),
-                Select::make('seller_role')->label('Роль сотрудника на дату заказа')
+                Select::make('seller_role')->label('Роль сотрудника на дату заказа')->live()
+                    ->afterStateUpdated(function (Order|Payment $record, Get $get, Set $set, ?string $state, ?string $old): void {
+                        if ($state === $old) {
+                            return;
+                        }
+
+                        foreach (self::suggestedTerms(self::orderToConfirm($record), $get('seller_id'), $state) as $key => $value) {
+                            $set($key, $value);
+                        }
+                    })
                     ->options(array_intersect_key(User::ROLE_LABELS, array_flip(['owner', 'rop', 'manager', 'designer'])))
                     ->disabled(fn (Order|Payment $record): bool => self::orderToConfirm($record)->initial_seller_role !== null)
                     ->required(),
@@ -79,9 +105,27 @@ final class FinancialTermsActions
                 Textarea::make('reason')->label('Основание и источник подтверждения')->required()->minLength(5)->maxLength(5000),
             ])
             ->action(function (Order|Payment $record, array $data): void {
-                app(FinancialTerms::class)->confirm(self::orderToConfirm($record), self::withBasisPoints($data));
-                Notification::make()->title('Финансовые условия подтверждены')->success()->send();
+                $order = self::orderToConfirm($record);
+                app(FinancialTerms::class)->confirm($order, self::withBasisPoints($data));
+                $notice = Notification::make()->title('Финансовые условия подтверждены')->success();
+                if ($order->payments()->where('calculation_status', 'needs_clarification')
+                    ->whereNull('reversal_of')->whereNotIn('id', Payment::whereNotNull('reversal_of')->select('reversal_of'))->exists()) {
+                    $notice->body('По ранее проведённым оплатам подтвердите начисления отдельно в «Оплаты клиентов» → «Без согласованного распределения».')->persistent();
+                }
+                $notice->send();
             });
+    }
+
+    private static function suggestedTerms(Order $order, ?int $seller, ?string $role): array
+    {
+        $terms = FinancialAgreementDisplay::forOrder($order, $seller, $role);
+
+        return [
+            'owner_id' => $terms['owner_id'],
+            'rop_id' => $terms['rop_id'],
+            'owner_funding_percent' => self::percentInput($terms['owner_funding_bps']),
+            'rop_funding_percent' => self::percentInput($terms['rop_funding_bps']),
+        ];
     }
 
     private static function orderToConfirm(Order|Payment $record): Order

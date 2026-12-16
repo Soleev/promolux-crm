@@ -11,6 +11,7 @@ use App\Services\OrderCancellationService;
 use App\Services\RefundAccess;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -40,6 +41,24 @@ class OrderResource extends CrmResource
         $table = parent::table($table)->description(null);
         $actions = $table->getRecordActions()[0]->getFlatActions();
 
+        $actions['details']->extraModalFooterActions(function (Order $record) use ($actions): array {
+            $links = [];
+            foreach ([$actions['edit'], $actions['cancelOrder'], $actions['restoreOrder'], FinancialTermsActions::confirmOrder()] as $target) {
+                $target = (clone $target)->record($record);
+                if ($target->isHidden() || ! $target->isAuthorized()) {
+                    continue;
+                }
+                $name = $target->getName();
+                $links[] = Action::make('open'.ucfirst($name))->label($target->getLabel())
+                    ->color($target->getColor() ?? 'gray')
+                    ->action(fn ($livewire) => $livewire->replaceMountedAction($name, context: [
+                        'table' => true, 'recordKey' => $record->getKey(),
+                    ]));
+            }
+
+            return $links;
+        });
+
         return $table->recordActions([ActionGroup::make([
             ...array_values($actions), FinancialTermsActions::confirmOrder(), FinancialTermsActions::showOrder(),
         ])->label('Действия')->icon('heroicon-m-ellipsis-vertical')->tooltip('Действия заказа')]);
@@ -66,12 +85,16 @@ class OrderResource extends CrmResource
             TextColumn::make('net_paid_minor')->label('Оплачено')->alignEnd()
                 ->state($paid)->formatStateUsing(fn (int $state, Order $record) => $record->displayAmount($state))
                 ->description(function (Order $record) use ($paid, $showRefunds): string {
+                    $status = $record->paymentStatusFor($paid($record));
+                    if ($status === Order::PAYMENT_NOT_REQUIRED) {
+                        return $status;
+                    }
                     $percent = $record->total_minor > 0
                         ? str_replace('.', ',', (string) BigDecimal::of($paid($record))->multipliedBy(100)
                             ->dividedBy($record->total_minor, 1, RoundingMode::HalfUp)).'%'
                         : '—';
 
-                    return implode(' · ', array_filter([$record->paymentStatusFor($paid($record)), $showRefunds ? $record->refund_status : null, $percent]));
+                    return implode(' · ', array_filter([$status, $showRefunds ? $record->refund_status : null, $percent]));
                 })
                 ->tooltip($showRefunds ? 'За вычетом выполненных возвратов, включая наличные у сотрудника до приёма кассиром' : 'Включая наличные у сотрудника до приёма кассиром'),
             TextColumn::make('balance_minor')->label('Осталось получить')->alignEnd()

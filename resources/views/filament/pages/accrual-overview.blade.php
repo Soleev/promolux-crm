@@ -73,7 +73,7 @@
         <x-filament::section :heading="'Заказ '.$row->number" wire:key="accrual-order-{{ $row->order_id }}-{{ $row->beneficiary_id }}-{{ $row->currency }}">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <p>{{ $row->beneficiary }} · {{ $row->currency }}</p>
-                <x-filament::button size="sm" color="gray" wire:click="showPayments({{ $row->order_id }}, {{ $row->beneficiary_id }}, @js($row->currency))">По оплатам</x-filament::button>
+                <x-filament::button size="sm" color="gray" wire:click="showPayments({{ $row->order_id }}, {{ $row->beneficiary_id }}, {{ \Illuminate\Support\Js::from($row->currency) }})">По оплатам</x-filament::button>
             </div>
             @include('filament.accrual-totals', ['totals' => [(array) $row]])
             @if($detailOrder === (int) $row->order_id && $detailBeneficiary === (int) $row->beneficiary_id && $detailCurrency === $row->currency)

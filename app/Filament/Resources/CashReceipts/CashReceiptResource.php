@@ -17,12 +17,15 @@ use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class CashReceiptResource extends Resource
 {
@@ -111,9 +114,28 @@ class CashReceiptResource extends Resource
                         app(Ledger::class)->acceptCash($record, $data['handed_at']);
                         $livewire->activeTab = 'today';
                     }),
-                Action::make('cancelCash')->label('Отменить запись')->visible(fn (CashReceipt $record) => auth()->user()->role === 'owner' && $record->status === 'pending')
-                    ->schema([Textarea::make('reason')->label('Причина')->required()->minLength(5)])
-                    ->action(fn (CashReceipt $record, array $data) => app(CashDesk::class)->cancel($record, $data['reason'])),
+                Action::make('cancelCash')->label('Урегулировать наличные')->color('danger')
+                    ->visible(fn (CashReceipt $record): bool => auth()->user()->role === 'owner' && $record->status === 'pending')
+                    ->modalDescription(fn (CashReceipt $record): string => $record->collector->name.' · '.Money::display($record->amount_minor))
+                    ->schema([
+                        Select::make('kind')->label('Основание')->options(CashReceipt::CANCELLATION_KINDS)->live()->required(),
+                        DatePicker::make('returned_on')->label('Дата фактического возврата')->native(false)->displayFormat('d.m.Y')
+                            ->minDate(fn (CashReceipt $record) => $record->collected_at)->maxDate(today())
+                            ->visible(fn (Get $get): bool => $get('kind') === 'returned')->required(),
+                        Checkbox::make('returned_in_full')->label('Подтверждаю, что указанный сотрудник вернул клиенту всю сумму')
+                            ->visible(fn (Get $get): bool => $get('kind') === 'returned')->accepted()->required(),
+                        Textarea::make('reason')->label('Причина')->required()->minLength(5)->maxLength(2000),
+                    ])
+                    ->action(function (CashReceipt $record, array $data, Schema $schema): void {
+                        try {
+                            app(CashDesk::class)->cancel($record, $data['reason'], $data['kind'], $data['returned_on'] ?? null);
+                        } catch (ValidationException $exception) {
+                            $messages = collect($exception->errors())->mapWithKeys(fn (array $messages, string $field): array => [
+                                $schema->getStatePath().'.'.$field => $messages,
+                            ]);
+                            throw ValidationException::withMessages($messages->all());
+                        }
+                    }),
             ])->defaultSort('collected_at', 'asc')->stackedOnMobile();
 
         return CrmTableUi::configure($table, CashReceipt::class, static::collectionAction(), fn (): bool => auth()->user()->active && in_array(auth()->user()->role, ['owner', 'rop', 'manager', 'designer'], true));

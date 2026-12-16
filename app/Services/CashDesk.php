@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class CashDesk
@@ -35,10 +36,10 @@ class CashDesk
             }
             abort_unless(User::whereKey($collector)->where('active', true)->whereIn('role', ['owner', 'rop', 'manager', 'designer'])->exists(), 422);
             if ($order->status === 'cancelled') {
-    throw ValidationException::withMessages([
-        'amount' => 'Нельзя принимать оплату по отменённому заказу.',
-    ]);
-}
+                throw ValidationException::withMessages([
+                    'amount' => 'Нельзя принимать оплату по отменённому заказу.',
+                ]);
+            }
             $terms = $order->financialTerms;
 
             return CashReceipt::create([
@@ -57,16 +58,36 @@ class CashDesk
         }, 3);
     }
 
-    public function cancel(CashReceipt $receipt, string $reason): void
+    public function cancel(CashReceipt $receipt, string $reason, ?string $kind = null, ?string $returnedOn = null): void
     {
         abort_unless(auth()->user()?->active && auth()->user()->role === 'owner', 403);
-        Validator::make(['reason' => $reason], ['reason' => 'required|string|min:5|max:2000'])->validate();
-        DB::transaction(function () use ($receipt, $reason) {
+        $reason = trim($reason);
+        Validator::make(['reason' => $reason, 'kind' => $kind, 'returned_on' => $returnedOn], [
+            'reason' => 'required|string|min:5|max:2000',
+            'kind' => ['nullable', Rule::in(array_keys(CashReceipt::CANCELLATION_KINDS))],
+            'returned_on' => 'exclude_unless:kind,returned|required|date_format:Y-m-d|before_or_equal:today',
+        ])->validate();
+        DB::transaction(function () use ($receipt, $reason, $kind, $returnedOn): void {
+            Order::query()->lockForUpdate()->findOrFail($receipt->order_id);
             $locked = CashReceipt::lockForUpdate()->findOrFail($receipt->id);
-            if ($locked->status !== 'pending') {
+            if ($locked->status !== 'pending' || $locked->payment_id !== null) {
                 throw ValidationException::withMessages(['reason' => 'Отменить можно только запись до передачи.']);
             }
+            if ($kind === 'returned' && $returnedOn < $locked->collected_at->toDateString()) {
+                throw ValidationException::withMessages(['returned_on' => 'Возврат не может предшествовать получению денег.']);
+            }
             $locked->update(['status' => 'cancelled', 'reason' => $reason]);
-        });
+            if ($kind !== null) {
+                $locked->recordActivity('cash_receipt_resolved', [
+                    'resolution' => $kind,
+                    'reason' => $reason,
+                    ...($kind === 'returned' ? [
+                        'returned_on' => $returnedOn,
+                        'collector_id' => $locked->collector_id,
+                        'amount_minor' => $locked->amount_minor,
+                    ] : []),
+                ]);
+            }
+        }, 3);
     }
 }

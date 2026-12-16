@@ -11,6 +11,12 @@ class CashReceipt extends Model
 {
     use Concerns\Audited;
 
+    public const CANCELLATION_KINDS = [
+        'error' => 'Ошибочная запись',
+        'duplicate' => 'Дублирующая запись',
+        'returned' => 'Наличные возвращены клиенту',
+    ];
+
     protected function casts(): array
     {
         return ['amount_minor' => 'integer', 'managed_sale' => 'boolean', 'collected_at' => 'date', 'handed_at' => 'date'];

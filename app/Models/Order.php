@@ -76,9 +76,26 @@ class Order extends Model
         return $this->hasMany(Payment::class);
     }
 
+    public const PAYMENT_NOT_REQUIRED = 'Оплата не требуется';
+
+    public function scopeMissingFinancialTerms(Builder $query): Builder
+    {
+        $cancelled = self::query()->where('status', 'cancelled')->withPaymentTotals();
+        $outstanding = DB::query()->fromSub($cancelled, 'balances')->select('id')
+            ->whereRaw('COALESCE(confirmed_minor, 0) <> COALESCE(returned_minor, 0)')
+            ->orWhere('pending_minor', '>', 0)
+            ->orWhere('has_unfinished_refunds', true);
+
+        return $query->whereDoesntHave('financialTerms')
+            ->where(fn (Builder $orders) => $orders->where('status', '!=', 'cancelled')
+                ->orWhereIn('orders.id', $outstanding));
+    }
+
     public function scopeWithPaymentTotals(Builder $query): Builder
     {
         return $query
+            ->withExists(['refunds as has_unfinished_refunds' => fn (Builder $refunds) => $refunds
+                ->whereIn('status', [Refund::CREATED, Refund::APPROVED])])
             ->withSum('items as ordered_minor', DB::raw('quantity * price_minor'))
             ->withSum(['payments as confirmed_minor' => fn (Builder $payments) => $payments->whereColumn('payments.currency', 'orders.currency')], 'amount_minor')
             ->withSum(['cashReceipts as pending_minor' => fn (Builder $cash) => $cash->where('status', 'pending')], 'amount_minor')
@@ -137,6 +154,10 @@ class Order extends Model
 
     public function getRefundStatusAttribute(): ?string
     {
+        if ($this->status === 'cancelled' && $this->hasUnfinishedRefunds()) {
+            return 'Незавершённый возврат';
+        }
+
         if ($this->returned_minor === 0) {
             return null;
         }
@@ -154,8 +175,21 @@ class Order extends Model
         return $this->paymentStatusFor($this->net_paid_minor);
     }
 
+    private function hasUnfinishedRefunds(): bool
+    {
+        return $this->has_unfinished_refunds ?? $this->refunds()
+            ->whereIn('status', [Refund::CREATED, Refund::APPROVED])->exists();
+    }
+
     public function paymentStatusFor(int $paid): string
     {
+        if ($this->status === 'cancelled' && $this->confirmed_paid_minor === $this->returned_minor) {
+            $pending = $this->paid_minor - $this->confirmed_paid_minor;
+            if ($pending === 0 && ! $this->hasUnfinishedRefunds()) {
+                return self::PAYMENT_NOT_REQUIRED;
+            }
+        }
+
         return $paid === 0 ? 'Не оплачен' : ($paid < $this->total_minor ? 'Частично оплачен' : ($paid === $this->total_minor ? 'Оплачен' : 'Переплата'));
     }
 }

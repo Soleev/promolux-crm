@@ -3,7 +3,9 @@
 namespace App\Filament;
 
 use App\Models\FinancialAgreementVersion;
+use App\Models\Order;
 use App\Models\User;
+use DateTimeInterface;
 
 /** Presentation of current conditions for new orders; never used to post finances. */
 final class FinancialAgreementDisplay
@@ -33,6 +35,22 @@ final class FinancialAgreementDisplay
             'agreement_version_id' => $version?->id,
             'source' => $individual ? 'Индивидуальные условия' : ($version ? 'Стандартное соглашение' : 'Базовые условия'),
             'available' => $owner !== null && $rop !== null && ($seller === null || ($seller->active && in_array($seller->role, ['owner', 'rop', 'manager', 'designer'], true))),
+        ];
+    }
+
+    public static function forOrder(Order $order, ?int $sellerId, ?string $role): array
+    {
+        abort_unless(self::isOwner(), 403);
+        $individual = $sellerId && in_array($role, ['manager', 'designer'], true)
+            ? self::version($sellerId, $order->created_at) : null;
+        $version = $individual ?? self::version(null, $order->created_at);
+        $default = $role === 'manager' ? 250 : 0;
+
+        return [
+            'owner_id' => $version?->owner_id ?? self::participant('owner', null)?->id,
+            'rop_id' => $version?->rop_id ?? self::participant('rop', null)?->id,
+            'owner_funding_bps' => $individual?->owner_funding_bps ?? $default,
+            'rop_funding_bps' => $individual?->rop_funding_bps ?? $default,
         ];
     }
 
@@ -73,11 +91,11 @@ final class FinancialAgreementDisplay
         return auth()->user()?->active === true && auth()->user()->role === 'owner';
     }
 
-    private static function version(?int $sellerId): ?FinancialAgreementVersion
+    private static function version(?int $sellerId, ?DateTimeInterface $at = null): ?FinancialAgreementVersion
     {
         return FinancialAgreementVersion::query()
             ->where('scope_key', $sellerId === null ? 'global' : 'seller:'.$sellerId)
-            ->where('effective_from', '<=', now())
+            ->where('effective_from', '<=', $at ?? now())
             ->orderByDesc('effective_from')->orderByDesc('version')->first();
     }
 

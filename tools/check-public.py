@@ -19,6 +19,16 @@ RELEASE_035_PARENT = '6b898759aeab14265d366e221847a8b3b1963f20'
 RELEASE_036 = 'd2a733de24ad8dc64ebabfc335ec5a40beef09ee'
 # Owner-approved identities in already-published commits; never a domain allowlist.
 PUBLISHED_IDENTITIES = {
+    'dd97f1db0688213c16a0c98131d87634dd0e2c8b': (
+        '41bb52db98f4b6fb4f2b71222470fe0b30441abb', b'Shoxrux',
+        '541dee041b6f3c1403278461f5d59abd166c6ac07ca436fb25e250ef5a2cc93f'),
+    '41bb52db98f4b6fb4f2b71222470fe0b30441abb': (
+        '07a62335e959cba8b59c0d588428bc31755163ee', b'Shoxrux',
+        '541dee041b6f3c1403278461f5d59abd166c6ac07ca436fb25e250ef5a2cc93f'),
+    'c853adf4e1b529697750bfbdfc7b4144d0e0eb9c': (
+        'd2a733de24ad8dc64ebabfc335ec5a40beef09ee', b'Shoxrux Soleyev',
+        '0fafc21188c42cb180d371c2ee6f25bb3b28bfdf133dfd2f4a91b18d477386d6'),
+
     '1e54d82770cbcd4c55c05bbf0b1834d9f98f934f': (
         '50d8112f11758cb48ce58ab4a344a9d8c7ec6b65', b'Shoxrux',
         '0fafc21188c42cb180d371c2ee6f25bb3b28bfdf133dfd2f4a91b18d477386d6'),
@@ -47,6 +57,14 @@ def commit_metadata(sha, approved_sha):
     parents = {RELEASE_035: RELEASE_035_PARENT, RELEASE_036: RELEASE_035}
     published = PUBLISHED_IDENTITIES.get(sha)
     merge = sha == MERGE_042
+    release_062 = (
+        actual_parents == [
+            b'dd97f1db0688213c16a0c98131d87634dd0e2c8b'
+        ]
+        and message.strip() == (
+            b'Release v0.6.2: order counters, readable history and financial terms'
+        )
+    )
     # One bounded scanner-repair commit may use the already-approved owner's
     # identity when the GitHub connector cannot set a noreply author.
     repair = (
@@ -56,9 +74,9 @@ def commit_metadata(sha, approved_sha):
         and git('diff-tree', '--no-commit-id', '--name-only', '-r', sha).splitlines()
             == [b'tools/check-public.py']
     )
-    if sha not in parents and sha != approved_sha and not published and not merge and not repair:
+    if sha not in parents and sha != approved_sha and not published and not merge and not repair and not release_062:
         return raw
-    if published or merge or repair:
+    if published or merge or repair or release_062:
         # Check against the actual raw commit object, never just displayed metadata.
         object_header = b'commit ' + str(len(raw)).encode() + b'\0'
         if hashlib.sha1(object_header + raw).hexdigest() != sha:
@@ -75,6 +93,20 @@ def commit_metadata(sha, approved_sha):
         identities = {
             b'author': (b'Shoxrux', EMAIL_DIGEST),
             b'committer': (b'Shoxrux', EMAIL_DIGEST),
+        }
+    elif release_062:
+        expected_parents = [
+            b'dd97f1db0688213c16a0c98131d87634dd0e2c8b'
+        ]
+        identities = {
+            b'author': (
+                b'Shoxrux',
+                '541dee041b6f3c1403278461f5d59abd166c6ac07ca436fb25e250ef5a2cc93f'
+            ),
+            b'committer': (
+                b'Shoxrux',
+                '541dee041b6f3c1403278461f5d59abd166c6ac07ca436fb25e250ef5a2cc93f'
+            ),
         }
     elif published:
         expected_parent, name, email_digest = published

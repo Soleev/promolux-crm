@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Filament\CrmForms;
 use App\Filament\CrmTableUi;
+use App\Filament\Resources\Accruals\AccrualResource;
 use App\Models\Accrual;
 use App\Models\CommissionSettlement;
 use App\Models\User;
@@ -34,6 +35,8 @@ class CommissionSettlements extends Page implements HasTable
 {
     use InteractsWithTable;
 
+    protected static bool $shouldRegisterNavigation = false;
+
     private const KINDS = [
         CommissionSettlement::REPAYMENT => 'Погашение',
         CommissionSettlement::WRITE_OFF => 'Списание',
@@ -59,6 +62,8 @@ class CommissionSettlements extends Page implements HasTable
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('backToAccruals')->label('К начислениям и остаткам')
+                ->icon('heroicon-o-arrow-left')->color('gray')->url(fn (): string => AccrualResource::getUrl()),
             $this->settlementAction(CommissionSettlement::REPAYMENT, 'Зафиксировать погашение', 'heroicon-o-banknotes'),
             $this->settlementAction(CommissionSettlement::WRITE_OFF, 'Списать задолженность сотрудника', 'heroicon-o-document-minus'),
         ];

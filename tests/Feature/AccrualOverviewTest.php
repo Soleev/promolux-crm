@@ -105,6 +105,7 @@ it('shows every beneficiary to owner and rop without changing personal scopes', 
     $this->actingAs($actor);
 
     $page = Livewire::test(ManageAccruals::class)->assertSee('Финансы Promolux')->assertSee($manager->name)
+        ->assertDontSee('@js(', false)
         ->assertSee('SFP должен выплатить')->assertSee('Обязательства перед менеджерами')
         ->assertSee('Вознаграждение после обязательств перед менеджерами')
         ->assertSee('1 000 000 сум')->assertSee('500 000 сум')->assertSee('250 000 сум')->assertDontSee('1 500 000 сум')

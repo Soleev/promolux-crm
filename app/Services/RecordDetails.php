@@ -6,6 +6,7 @@ use App\Filament\CrmForms;
 use App\Filament\Resources\CashReceipts\CashReceiptResource;
 use App\Models\Accrual;
 use App\Models\Activity;
+use App\Models\CashReceipt;
 use App\Models\Client;
 use App\Models\Deal;
 use App\Models\Order;
@@ -29,7 +30,7 @@ class RecordDetails
         $owner = auth()->user()->role === 'owner';
         $attributes = collect($record->getAttributes())->except([
             'password', 'remember_token', 'idempotency_key', 'attachment', 'document', 'ordered_minor', 'confirmed_minor',
-            'pending_minor', 'returned_minor', 'approved_refund_minor', 'has_blocking_refunds', 'allocated_minor', 'refund_reversed_minor',
+            'pending_minor', 'returned_minor', 'approved_refund_minor', 'has_blocking_refunds', 'has_unfinished_refunds', 'order_financial_terms_id', 'allocated_minor', 'refund_reversed_minor',
         ])->all();
         if (! $owner) {
             foreach (['kind', 'payer', 'rate_bps', 'calculation_status'] as $privateField) {
@@ -82,6 +83,10 @@ class RecordDetails
             $attributes['role'] = User::ROLE_LABELS[$record->role] ?? $record->role;
             $attributes['active'] = $record->active ? 'Разрешён' : 'Отключён';
         }
+        if (isset($attributes['initial_seller_role'])) {
+            $attributes['initial_seller_role'] = User::ROLE_LABELS[$attributes['initial_seller_role']] ?? 'Роль не указана';
+        }
+        $attributes = ActivityHistory::namedParticipants($attributes);
         $details = ['fields' => $attributes, 'items' => [], 'related' => [], 'history' => [], 'accruals' => [], 'allocations' => []];
         if ($record instanceof Deal || $record instanceof Order) {
             $rows = $record instanceof Deal ? ($record->items ?? []) : $record->items->toArray();
@@ -101,6 +106,26 @@ class RecordDetails
             $details['balanceOrder'] = CrmAccess::query(Order::class)->withPaymentTotals()->findOrFail($record->id);
             $details['payments'] = CrmAccess::query(Payment::class)->where('order_id', $record->id)->where('currency', $record->currency)->latest('paid_at')->latest('id')->get();
             $details['pendingCash'] = CashReceiptResource::getEloquentQuery()->withoutEagerLoads()->where('order_id', $record->id)->where('status', 'pending')->latest('collected_at')->get();
+            $cancelledCash = CashReceiptResource::getEloquentQuery()->withoutEagerLoads()
+                ->with('collector:id,name')->where('order_id', $record->id)->where('status', 'cancelled')
+                ->whereNull('payment_id')->latest('collected_at')->latest('id')->get();
+            $events = $cancelledCash->isEmpty() ? collect() : Activity::query()->where('subject_type', CashReceipt::class)
+                ->whereIn('subject_id', $cancelledCash->modelKeys())
+                ->where(fn ($query) => $query->where('event', 'cash_receipt_resolved')
+                    ->orWhere(fn ($legacy) => $legacy->where('event', 'updated')->where('changes->after->status', 'cancelled')))
+                ->with('actor:id,name')->latest('id')->get()->groupBy('subject_id');
+            $details['cancelledCash'] = $cancelledCash->map(function (CashReceipt $cash) use ($events): array {
+                $event = $events->get($cash->id)?->first();
+                $kind = $event?->event === 'cash_receipt_resolved' ? ($event->changes['resolution'] ?? null) : null;
+
+                return [
+                    'cash' => $cash,
+                    'status' => CashReceipt::CANCELLATION_KINDS[$kind] ?? 'Отменено',
+                    'returnedOn' => $kind === 'returned' ? CarbonImmutable::parse($event->changes['returned_on'])->format('d.m.Y') : null,
+                    'actor' => $event?->actor?->name,
+                    'recordedAt' => $event?->created_at?->timezone('Asia/Tashkent')->format('d.m.Y H:i'),
+                ];
+            });
             if ($details['balanceOrder']->status === 'cancelled') {
                 $details['cancellation'] = $details['balanceOrder']->currentCancellation;
             }

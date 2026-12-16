@@ -2,9 +2,11 @@
 
 namespace App\Filament\Resources\Accruals\Pages;
 
+use App\Filament\Pages\CommissionSettlements;
 use App\Filament\Resources\Accruals\AccrualResource;
 use App\Services\AccrualOverview;
 use App\Services\Money;
+use Filament\Actions\Action;
 use Filament\Resources\Pages\ManageRecords;
 use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Tables\Table;
@@ -28,7 +30,12 @@ class ManageAccruals extends ManageRecords
 
     protected function getHeaderActions(): array
     {
-        return [];
+        return [
+            Action::make('commissionSettlements')->label('Расчёты по комиссиям')
+                ->icon('heroicon-o-arrows-right-left')
+                ->visible(CommissionSettlements::canAccess(...))
+                ->url(fn (): string => CommissionSettlements::getUrl()),
+        ];
     }
 
     #[Unexposed]

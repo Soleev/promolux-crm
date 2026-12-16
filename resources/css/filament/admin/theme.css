@@ -37,16 +37,26 @@
 .plx-day-primary, .plx-day-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: .625rem; }
 .plx-day-secondary { gap: .5rem 1.125rem; font-size: .8125rem; }
 .plx-day-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem; }
-.plx-day-stat { min-width: 0; display: grid; gap: .45rem; padding: 1rem 1.125rem; border: 1px solid var(--gray-200); border-radius: .75rem; background: white; color: inherit; text-decoration: none; box-shadow: 0 1px 2px #00000008; }
-.plx-day-stat:hover, .plx-day-stat:focus-visible { border-color: var(--primary-400); outline-offset: 2px; }
-.dark .plx-day-stat { border-color: var(--gray-700); background: var(--gray-900); }
-.plx-day-stat-label { font-size: .875rem; color: var(--gray-600); font-weight: 500; }
+.plx-day-summary-sales { grid-template-columns: repeat(5,minmax(0,1fr)); }
+.plx-day-stat { min-width: 0; display: grid; grid-template-rows: 1fr auto auto; gap: .45rem; padding: 1rem; border: 1px solid var(--gray-200); border-radius: .75rem; color: inherit; text-decoration: none; box-shadow: 0 1px 2px #00000008; }
+a.plx-day-stat:hover, a.plx-day-stat:focus-visible { border-color: var(--primary-400); outline-offset: 2px; }
+.dark .plx-day-stat { border-color: var(--gray-700); }
+.plx-day-stat-label { display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--gray-800); font-weight: 500; }
+.plx-day-stat-label .fi-icon { width: 1.125rem; height: 1.125rem; flex: none; }
 .plx-day-stat-number { color: var(--gray-950); font-size: clamp(1.6rem,2vw,2rem); line-height: 1.1; font-variant-numeric: tabular-nums; }
-.plx-day-stat-help { color: var(--gray-500); font-size: .75rem; }
+.plx-day-stat-help { color: var(--gray-600); font-size: .75rem; }
 .dark .plx-day-stat-number { color: var(--gray-50); }
-.dark .plx-day-stat-label, .dark .plx-day-stat-help { color: var(--gray-400); }
+.dark .plx-day-stat-label { color: var(--gray-100); }
+.dark .plx-day-stat-help { color: var(--gray-300); }
 .day-sections { grid-template-columns: repeat(3,minmax(0,1fr)); }
-.day-sections > :nth-child(4) { grid-column: 1 / -1; }
+.day-sections > :nth-child(n+4) { grid-column: 1 / -1; }
+#deals-without-action { scroll-margin-top: 5rem; }
+.plx-day-deals > li:not(.plx-empty) {
+    grid-template-columns: minmax(0, 2fr) minmax(9rem, 1fr) minmax(9rem, 1fr) auto;
+    align-items: center;
+    gap: .5rem 1rem;
+}
+.plx-day-deals > li > span.tabular-nums { justify-self: end; }
 .day-list > li + li { border-top-color: var(--gray-200); }
 .dark .day-list > li + li { border-top-color: var(--gray-700); }
 .day-list p, .plx-day-order-meta { font-size: .8125rem; color: var(--gray-600); }
@@ -64,12 +74,16 @@
 .plx-order-payment progress { height: .3rem; width: 100%; accent-color: var(--primary-600); }
 @media (max-width: 80rem) {
   .day-sections { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .day-sections > :nth-child(4) { grid-column: 1 / -1; }
+  .plx-day-summary-sales { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
 @media (max-width: 48rem) {
-  .plx-day-summary, .day-sections { grid-template-columns: 1fr; }
-  .day-sections > :nth-child(4) { grid-column: auto; }
+  .day-sections { grid-template-columns: 1fr; }
+  .plx-day-summary { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .75rem; }
+  .plx-day-stat:last-child { grid-column: 1 / -1; }
   .plx-day-stat { padding: .875rem; }
+  .plx-day-deals > li:not(.plx-empty) { grid-template-columns: 1fr auto; }
+  .plx-day-deals > li > div { grid-column: 1 / -1; }
+  .plx-day-deals > li > button { grid-column: 1 / -1; }
 }
 
 /* Keep the complete orders table visible beside the desktop sidebar. */
@@ -95,8 +109,10 @@
 .fi-sidebar-nav-groups { row-gap: 1rem; }
 .plx-stat-violet { background: #eee9ff; } .plx-stat-blue { background: #e7f2ff; }
 .plx-stat-green { background: #e4f7eb; } .plx-stat-amber { background: #fff0db; }
+.plx-stat-red { background: var(--danger-50); }
 .dark .plx-stat-violet { background: #30254e; } .dark .plx-stat-blue { background: #192e46; }
 .dark .plx-stat-green { background: #19392b; } .dark .plx-stat-amber { background: #40301e; }
+.dark .plx-stat-red { background: var(--danger-950); }
 
 @media (max-width: 40rem) {
 

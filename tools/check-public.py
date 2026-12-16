@@ -75,7 +75,12 @@ def commit_metadata(sha, approved_sha):
         and set(git('diff-tree', '--no-commit-id', '--name-only', '-r', sha).splitlines())
             == {b'config/releases.php', b'tools/check-public.py'}
     )
-    release_062 = release_062 or release_dates_062
+    release_063 = (
+        actual_parents == [b'c13518ad8d749e91eb60fd35dc138e83657d888d']
+        and message.strip() == b'Release v0.6.3: personal deals and quick task creation'
+        and sorted(git('diff-tree', '--no-renames', '--no-commit-id', '--name-only', '-r', sha).splitlines()) == [b'.env.example', b'.env.production.example', b'app/Filament/Pages/MyDay.php', b'config/app.php', b'config/releases.php', b'public/build/assets/app-BNFGefit.css', b'public/build/assets/app-T2jbyWqG.css', b'public/build/assets/fonts-C9MNnjVw.css', b'public/build/assets/fonts-CYj0rHqG.css', b'public/build/assets/theme-BbO7-bED.css', b'public/build/assets/theme-CzzCsfVr.css', b'public/build/fonts-manifest.json', b'public/build/manifest.json', b'resources/css/filament/admin/theme.css', b'resources/views/filament/pages/my-day.blade.php', b'tests/Feature/MyDayHelpTest.php', b'tools/check-public.py']
+    )
+    release_062 = release_062 or release_dates_062 or release_063
     # One bounded scanner-repair commit may use the already-approved owner's
     # identity when the GitHub connector cannot set a noreply author.
     repair = (
@@ -109,6 +114,8 @@ def commit_metadata(sha, approved_sha):
         expected_parents = [
             b'a4127389f3bff44ae082de44ada8db810f55e6f7'
             if release_dates_062 else
+            b'c13518ad8d749e91eb60fd35dc138e83657d888d'
+            if release_063 else
             b'dd97f1db0688213c16a0c98131d87634dd0e2c8b'
         ]
         identities = {

@@ -25,23 +25,49 @@
             @endforeach
         </div>
     </nav>
-    {{-- Each list is intentionally limited to eight visible records by MyDay::getViewData. --}}
-    <div class="plx-day-summary" aria-label="Краткий обзор">
-        <a href="{{ $resources['задачу']::getUrl() }}" class="plx-day-stat">
-            <span class="plx-day-stat-label">Задачи на сегодня</span>
+    <div @class(['plx-day-summary', 'plx-day-summary-sales' => $withoutAction !== null]) aria-label="Краткий обзор">
+        <a href="{{ $resources['задачу']::getUrl() }}" class="plx-day-stat plx-stat-blue">
+            <span class="plx-day-stat-label">
+                <x-filament::icon icon="heroicon-o-calendar-days" class="text-info-700 dark:text-info-300" aria-hidden="true" />
+                Задачи на сегодня
+            </span>
             <strong class="plx-day-stat-number">{{ $today->count() }}{{ $today->count() === 8 ? '+' : '' }}</strong>
             <span class="plx-day-stat-help">В текущем обзоре</span>
         </a>
-        <a href="{{ $resources['задачу']::getUrl() }}" class="plx-day-stat">
-            <span class="plx-day-stat-label">Просроченные</span>
+        <a href="{{ $resources['задачу']::getUrl() }}" class="plx-day-stat plx-stat-red">
+            <span class="plx-day-stat-label">
+                <x-filament::icon icon="heroicon-o-clock" class="text-danger-700 dark:text-danger-300" aria-hidden="true" />
+                Просроченные
+            </span>
             <strong class="plx-day-stat-number">{{ $late->count() }}{{ $late->count() === 8 ? '+' : '' }}</strong>
             <span class="plx-day-stat-help">В текущем обзоре</span>
         </a>
         @if(isset($resources['заказ']))
-            <a href="{{ $resources['заказ']::getUrl() }}" class="plx-day-stat">
-                <span class="plx-day-stat-label">Заказы в работе</span>
+            <a href="{{ $resources['заказ']::getUrl() }}" class="plx-day-stat plx-stat-green">
+                <span class="plx-day-stat-label">
+                    <x-filament::icon icon="heroicon-o-clipboard-document-list" class="text-success-700 dark:text-success-300" aria-hidden="true" />
+                    Заказы в работе
+                </span>
                 <strong class="plx-day-stat-number">{{ $orders->count() }}{{ $orders->count() === 8 ? '+' : '' }}</strong>
                 <span class="plx-day-stat-help">В текущем обзоре</span>
+            </a>
+        @endif
+        @if($withoutAction !== null)
+            <div class="plx-day-stat plx-stat-violet">
+                <span class="plx-day-stat-label">
+                    <x-filament::icon icon="heroicon-o-briefcase" class="text-primary-700 dark:text-primary-300" aria-hidden="true" />
+                    Активные сделки
+                </span>
+                <strong class="plx-day-stat-number">{{ $activeDealCount }}</strong>
+                <span class="plx-day-stat-help">Все мои активные сделки</span>
+            </div>
+            <a href="#deals-without-action" class="plx-day-stat plx-stat-amber">
+                <span class="plx-day-stat-label">
+                    <x-filament::icon icon="heroicon-o-exclamation-triangle" class="text-orange-700 dark:text-orange-300" aria-hidden="true" />
+                    Сделки без действий
+                </span>
+                <strong class="plx-day-stat-number">{{ $withoutAction->total() }}</strong>
+                <span class="plx-day-stat-help">Нет задачи со сроком</span>
             </a>
         @endif
     </div>
@@ -78,6 +104,33 @@
             </ul>
             <x-filament::link :href="$resources['заказ']::getUrl()">Все заказы</x-filament::link>
         </x-filament::section>
+        @if($withoutAction !== null)
+            <x-filament::section id="deals-without-action" heading="Сделки без следующего действия">
+                <ul class="day-list plx-day-deals">
+                    @forelse($withoutAction as $deal)
+                        <li wire:key="deal-without-action-{{ $deal->id }}">
+                            <div class="min-w-0">
+                                <x-filament::link :href="$details($resources['сделку'], $deal->id)">{{ $deal->title }}</x-filament::link>
+                                <p>{{ $deal->client_name ?? 'Клиент не указан' }}</p>
+                            </div>
+                            <x-filament::badge :color="\App\Filament\CrmTableUi::color($deal->status)">{{ \App\Filament\CrmForms::dealStatuses()[$deal->status] }}</x-filament::badge>
+                            <span class="text-sm font-medium tabular-nums">{{ $this->dealAmount($deal) }}</span>
+                            @if($resources['задачу']::canCreate())
+                                <x-filament::button size="sm" color="gray" icon="heroicon-m-plus"
+                                    wire:click="mountAction('createDealTask', { deal: {{ $deal->id }} })">
+                                    Создать задачу
+                                </x-filament::button>
+                            @endif
+                        </li>
+                    @empty
+                        <li class="plx-empty">Нет активных сделок без запланированной задачи</li>
+                    @endforelse
+                </ul>
+                @if($withoutAction->hasPages())
+                    <x-filament::pagination :paginator="$withoutAction" wire:key="deals-without-action-pagination" />
+                @endif
+            </x-filament::section>
+        @endif
         @if($deals !== null)
             <x-filament::section heading="Сделки и контакты">
                 <ul class="day-list">

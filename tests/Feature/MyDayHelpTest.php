@@ -27,6 +27,123 @@ function dailyAssignments(): array
     return [$manager, $order];
 }
 
+function dailyDeal(User $employee, Client $client, string $title, string $status = 'new'): Deal
+{
+    return Deal::create([
+        'title' => $title, 'client_id' => $client->id, 'manager_id' => $employee->id,
+        'status' => $status, 'currency' => 'UZS',
+        'items' => [['name' => 'Печать', 'quantity' => 3, 'price_minor' => 125050]],
+    ]);
+}
+
+it('counts only personal active deals and rejects foreign deals even with wider CRM permissions', function (string $role) {
+    [$other, $order] = dailyAssignments();
+    $actor = User::factory()->create(['role' => $role, 'active' => true]);
+    $this->actingAs($actor);
+    $client = Client::create(['name' => 'Мой клиент', 'manager_id' => $actor->id]);
+    $mine = dailyDeal($actor, $client, 'Моя <печать>', 'estimate');
+    $foreign = dailyDeal($other, $order->client, 'Чужая продажа');
+    dailyDeal($actor, $client, 'Завершённый проект', 'won');
+    dailyDeal($actor, $client, 'Утраченный проект', 'lost');
+    Task::create(['title' => 'Поручение', 'deal_id' => $foreign->id, 'manager_id' => $actor->id,
+        'due_at' => today()->setTime(10, 0), 'status' => 'open']);
+
+    Livewire::test(MyDay::class)->assertViewHas('activeDealCount', 1)
+        ->assertViewHas('withoutAction', fn ($rows) => $rows->total() === 1 && $rows->first()->is($mine))
+        ->assertSee('Моя <печать>')->assertDontSee('<печать>', false)
+        ->assertSee('Мой клиент')->assertSee('Расчёт')->assertSee('3 751,50 сум')
+        ->assertSee('tableActionRecord='.$mine->id, false)
+        ->assertSee('Поручение')->assertDontSee('Чужая продажа')
+        ->assertDontSee('Завершённый проект')->assertDontSee('Утраченный проект')
+        ->mountAction('createDealTask', ['deal' => $foreign->id])->assertActionNotMounted('createDealTask');
+    expect($foreign->tasks()->count())->toBe(1);
+})->with(['owner', 'rop', 'manager']);
+
+it('paginates missing actions without limiting either personal deal count', function () {
+    [$actor, $order] = dailyAssignments();
+    $this->actingAs($actor);
+    foreach (range(1, 10) as $i) {
+        $deal = dailyDeal($actor, $order->client, 'Контакт №'.$i, 'qualifying');
+    }
+    $assignee = User::factory()->create(['role' => 'designer', 'active' => true]);
+    $this->actingAs(User::factory()->create(['role' => 'rop', 'active' => true]));
+    $task = $deal->tasks()->create(['title' => 'Макет для согласования', 'manager_id' => $assignee->id,
+        'due_at' => now()->addDays(3), 'status' => 'in_progress']);
+    $this->actingAs($actor);
+    $page = Livewire::test(MyDay::class)->assertViewHas('activeDealCount', 10)
+        ->assertViewHas('withoutAction', fn ($rows) => $rows->total() === 9 && $rows->count() === 8)
+        ->call('gotoPage', 2, 'dealsPage')->assertSee('Контакт №9')->assertDontSee('Контакт №10')
+        ->assertDontSee('Макет для согласования');
+    $task->update(['status' => 'cancelled']);
+    $page->call('$refresh')->assertSee('Контакт №10')->assertViewHas('withoutAction', fn ($rows) => $rows->total() === 10);
+});
+
+it('schedules a personal task from My Day and restores the deal after completing its last task', function () {
+    [$actor, $order] = dailyAssignments();
+    $this->actingAs($actor);
+    $deal = dailyDeal($actor, $order->client, 'Следующий шаг', 'proposal');
+    $arguments = ['deal' => $deal->id];
+    $page = Livewire::test(MyDay::class)
+        ->mountAction('createDealTask', $arguments)->assertActionMounted('createDealTask')
+        ->unmountAction()->assertViewHas('withoutAction', fn ($rows) => $rows->total() === 1)
+        ->mountAction('createDealTask', $arguments)->fillForm(['title' => 'Связаться', 'due_at' => null])
+        ->callMountedAction()->assertHasFormErrors(['due_at' => 'required'])
+        ->assertActionMounted('createDealTask');
+    $this->assertDatabaseCount('tasks', 0);
+    $page->fillForm(['due_at' => today()->setTime(10, 0)->toDateTimeString(), 'notes' => 'Проверить сроки'])
+        ->callMountedAction()->assertHasNoFormErrors()->assertSee('Нет активных сделок без запланированной задачи')
+        ->assertViewHas('withoutAction', fn ($rows) => $rows->total() === 0)
+        ->assertViewHas('activeDealCount', 1)->assertViewHas('today', fn ($rows) => $rows->count() === 1)
+        ->assertViewHas('deals', fn ($rows) => $rows->first()->action_title === 'Связаться');
+    $task = Task::sole();
+    expect($task->deal_id)->toBe($deal->id)->and($task->client_id)->toBe($order->client_id)
+        ->and($task->manager_id)->toBe($actor->id)->and($task->created_by)->toBe($actor->id)
+        ->and($task->status)->toBe('open')->and($task->notes)->toBe('Проверить сроки');
+    $page->call('complete', $task->id)->assertViewHas('withoutAction', fn ($rows) => $rows->first()->is($deal))
+        ->assertViewHas('today', fn ($rows) => $rows->isEmpty());
+});
+
+it('rechecks ownership on submission after a deal is reassigned', function () {
+    [$other, $order] = dailyAssignments();
+    $actor = User::factory()->create(['role' => 'owner', 'active' => true]);
+    $this->actingAs($actor);
+    $deal = dailyDeal($actor, $order->client, 'Переданная сделка');
+    $page = Livewire::test(MyDay::class)->mountAction('createDealTask', ['deal' => $deal->id])
+        ->fillForm(['title' => 'Проверка', 'due_at' => now()->addDay()->toDateTimeString()]);
+    $deal->update(['manager_id' => $other->id]);
+    $page->callMountedAction()->assertDontSee('Переданная сделка');
+    $this->assertDatabaseCount('tasks', 0);
+});
+
+it('keeps a shared client outside the task scope and ignores forged links and assignee', function () {
+    [$actor, $order] = dailyAssignments();
+    $other = User::factory()->create(['role' => 'manager', 'active' => true]);
+    $shared = Client::create(['name' => 'Общий клиент', 'manager_id' => $other->id]);
+    $this->actingAs($actor);
+    $mine = dailyDeal($actor, $shared, 'Моя сделка');
+    $foreign = dailyDeal($other, $shared, 'Чужая сделка');
+    Livewire::test(MyDay::class)->mountAction('createDealTask', ['deal' => $mine->id])
+        ->assertMountedActionModalSee('Связь с клиентом недоступна для задач')
+        ->fillForm(['title' => 'Обсудить макет', 'due_at' => now()->addDay()->toDateTimeString()])
+        ->set('mountedActions.0.data.manager_id', $other->id)
+        ->set('mountedActions.0.data.deal_id', $foreign->id)
+        ->set('mountedActions.0.data.client_id', $order->client_id)
+        ->callMountedAction()->assertHasNoActionErrors();
+    $task = Task::sole();
+    expect($task->manager_id)->toBe($actor->id)->and($task->deal_id)->toBe($mine->id)
+        ->and($task->client_id)->toBeNull();
+});
+
+it('keeps sales actions off the designer dashboard', function () {
+    [, $order] = dailyAssignments();
+    $designer = User::factory()->create(['role' => 'designer', 'active' => true]);
+    $this->actingAs($designer);
+    $deal = dailyDeal($designer, $order->client, 'Недоступная продажа');
+    Livewire::test(MyDay::class)->assertDontSee('Активные сделки')->assertDontSee('Сделки без следующего действия')
+        ->assertDontSee('Недоступная продажа')->mountAction('createDealTask', ['deal' => $deal->id])
+        ->assertActionNotMounted('createDealTask');
+});
+
 it('opens only permitted work and help for the effective role', function (string $role, array $allowed) {
     $this->actingAs(User::factory()->create(['active' => true, 'role' => $role]));
     $help = $this->get('/crm/help')->assertOk();

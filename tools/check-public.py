@@ -65,6 +65,17 @@ def commit_metadata(sha, approved_sha):
             b'Release v0.6.2: order counters, readable history and financial terms'
         )
     )
+    release_dates_062 = (
+        actual_parents == [
+            b'a4127389f3bff44ae082de44ada8db810f55e6f7'
+        ]
+        and message.strip() == (
+            b'Record production publication dates for v0.6.1 and v0.6.2'
+        )
+        and set(git('diff-tree', '--no-commit-id', '--name-only', '-r', sha).splitlines())
+            == {b'config/releases.php', b'tools/check-public.py'}
+    )
+    release_062 = release_062 or release_dates_062
     # One bounded scanner-repair commit may use the already-approved owner's
     # identity when the GitHub connector cannot set a noreply author.
     repair = (
@@ -96,6 +107,8 @@ def commit_metadata(sha, approved_sha):
         }
     elif release_062:
         expected_parents = [
+            b'a4127389f3bff44ae082de44ada8db810f55e6f7'
+            if release_dates_062 else
             b'dd97f1db0688213c16a0c98131d87634dd0e2c8b'
         ]
         identities = {
